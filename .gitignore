@@ -54,3 +54,7 @@ Desktop.ini
 k8s/manifests/
 monitoring/rules/
 security/reports/
+
+# Trivy vulnerability scan cache (downloaded DB, temp)
+.trivy-cache/
+

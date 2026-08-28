@@ -36,7 +36,11 @@ env/
 .mypy_cache/
 .ruff_cache/
 
+# Trivy cache (host-side, downloaded vulnerability DB)
+.trivy-cache/
+
 # OS files
 .DS_Store
 Thumbs.db
+
 

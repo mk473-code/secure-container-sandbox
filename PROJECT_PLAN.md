@@ -46,8 +46,8 @@ remain the authoritative enforcement layer.
 
 | Module | Name | Goal | Key Technologies |
 |--------|------|------|------------------|
-| 1 | Containerization | Package the Flask application into a reproducible, versioned Docker image. | Docker, Python, Flask |
-| 2 | Vulnerability Shield | Scan images for CVEs and block unsafe images from deployment. | Trivy, Grype, policy gates |
+| 1 | Containerization | Package the Flask application into a reproducible, versioned Docker image. | Docker, Python, Flask | **Complete** |
+| 2 | Vulnerability Shield | Scan images for CVEs and block unsafe images from deployment. | Trivy (Docker container), policy gates | **In Progress** |
 | 3 | Secure Sandbox | Run containers on Kubernetes with least-privilege isolation. | Kubernetes, RBAC, PSP/PSA, OPA/Gatekeeper, resource limits |
 | 4 | Runtime Protection | Detect anomalous or malicious container behavior at runtime. | Falco, eBPF, syscall tracing, audit logs |
 | 5 | Automated Response | Isolate/stop compromised containers and deploy clean replacements. | Kubernetes API, Bash, CI/CD hooks, AI triage |
@@ -110,9 +110,9 @@ tested, and documented by this date.
 
 | Phase | Focus | Deliverables |
 |-------|-------|--------------|
-| Phase 1 | Foundation | Directory structure, minimal Flask app, Dockerfile, CI-ready scaffolding, project plan, README |
-| Phase 2 | Containerization | Refined image build, versioned tags, multi-stage build considerations |
-| Phase 3 | Vulnerability Shield | Trivy scan pipeline, policy gate, reporting |
+| Phase 1 | Foundation | Directory structure, minimal Flask app, Dockerfile, CI-ready scaffolding, project plan, README | **Complete** |
+| Phase 2 | Module 1 — Containerization | Non-root Docker image, versioned tag (v1), automated tests, Git checkpoint | **Complete** |
+| Phase 3 | Module 2 — Vulnerability Shield | Trivy scan pipeline, security gate (HIGH/CRITICAL), JSON report, gate tests | **In Progress** |
 | Phase 4 | Secure Sandbox | Kubernetes deployment with restricted permissions and resource limits |
 | Phase 5 | Runtime Protection | Runtime monitoring, alert detection |
 | Phase 6 | Automated Response | Isolation/stop logic, clean replacement, AI triage |
@@ -123,16 +123,23 @@ tested, and documented by this date.
 **Phase 1 — Foundation (COMPLETE).** Established the clean project
 scaffolding, minimal Flask application, basic Dockerfile, dependency
 manifest, Git/Docker ignore files, and project planning documents.
-Modules 2–5 were not implemented.
 
-**Phase 2 / Module 1 — Containerization (IN PROGRESS).** Packaging the
-Flask application into a clean, minimal, non-root Docker image.
-Objectives:
+**Phase 2 / Module 1 — Containerization (COMPLETE).** Packaged the
+Flask application into a clean, non-root Docker image tagged
+`secure-container-sandbox:v1`. Added automated tests. Established a
+Git checkpoint.
 
-- Maintain a minimal Flask application exposing `GET /` and `GET /health`.
-- Build a reproducible, tagged Docker image (`secure-container-sandbox:v1`).
-- Run the container as a dedicated non-root user (`appuser`).
-- Add automated tests for the HTTP endpoints.
-- Document build, run, and test procedures.
+**Phase 3 / Module 2 — Vulnerability Shield (IN PROGRESS).** Implementing
+the Trivy-based security gate:
 
-Modules 2–5 remain planned and are not yet implemented.
+- Scan Docker images using the official `aquasec/trivy` container image
+  (no Trivy installation on the Windows host).
+- Enforce a deterministic severity threshold of **HIGH** and **CRITICAL**.
+- Use Trivy's `--exit-code 1` flag for CI/CD-ready exit codes.
+- Generate machine-readable JSON reports saved to `security/reports/`.
+- Implement `security/gate.py` with testable gate logic.
+- Provide cross-platform wrapper scripts (`scripts/scan-image.sh`,
+  `scripts/scan-image.ps1`).
+- Add unit and integration tests for the gate logic.
+
+Modules 3–5 remain planned and are not yet implemented.
