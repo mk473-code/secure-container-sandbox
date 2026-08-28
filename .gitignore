@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Dependency directories
+Pipfile.instance
+pip-wheel-metadata/
+
+# Django / Flask specific
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Testing / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+*.sublime-project
+*.sublime-workspace
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# OS
+Thumbs.db
+Desktop.ini
+
+# Project artifacts (generated later, kept ignored from foundation)
+k8s/manifests/
+monitoring/rules/
+security/reports/

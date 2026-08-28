@@ -1,0 +1,42 @@
+# Version control and CI
+.git
+.gitignore
+.github/
+
+# Docker files
+Dockerfile
+.dockerignore
+
+# Documentation and planning (not needed in image)
+README.md
+PROJECT_PLAN.md
+docs/
+
+# Tests and scripts (not needed in image)
+tests/
+scripts/
+
+# Python caches
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.pyo
+
+# Environment and secrets
+.env
+.env.*
+**/.env
+.venv/
+venv/
+env/
+
+# Python testing / coverage
+.coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+

@@ -1,0 +1,6 @@
+# Secure Container Sandbox - Runtime dependencies
+# Module 1: Containerization
+# Kept minimal. Additional libraries are added per-phase as needed.
+
+Flask==3.0.3
+
