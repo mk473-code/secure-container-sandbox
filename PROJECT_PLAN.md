@@ -47,10 +47,10 @@ remain the authoritative enforcement layer.
 | Module | Name | Goal | Key Technologies |
 |--------|------|------|------------------|
 | 1 | Containerization | Package the Flask application into a reproducible, versioned Docker image. | Docker, Python, Flask | **Complete** |
-| 2 | Vulnerability Shield | Scan images for CVEs and block unsafe images from deployment. | Trivy (Docker container), policy gates | **In Progress** |
-| 3 | Secure Sandbox | Run containers on Kubernetes with least-privilege isolation. | Kubernetes, RBAC, PSP/PSA, OPA/Gatekeeper, resource limits |
-| 4 | Runtime Protection | Detect anomalous or malicious container behavior at runtime. | Falco, eBPF, syscall tracing, audit logs |
-| 5 | Automated Response | Isolate/stop compromised containers and deploy clean replacements. | Kubernetes API, Bash, CI/CD hooks, AI triage |
+| 2 | Vulnerability Shield | Scan images for CVEs and block unsafe images from deployment. | Trivy (Docker container), policy gates | **Complete** |
+| 3 | Secure Sandbox | Run containers on Kubernetes with least-privilege isolation. | Kubernetes, RBAC, PSP/PSA, OPA/Gatekeeper, resource limits | **Complete** |
+| 4 | Runtime Protection | Detect anomalous or malicious container behavior at runtime. | Falco, eBPF, syscall tracing, audit logs | Planned |
+| 5 | Automated Response | Isolate/stop compromised containers and deploy clean replacements. | Kubernetes API, Bash, CI/CD hooks, AI triage | Planned |
 
 ## 5. Planned Technologies
 
@@ -112,8 +112,8 @@ tested, and documented by this date.
 |-------|-------|--------------|
 | Phase 1 | Foundation | Directory structure, minimal Flask app, Dockerfile, CI-ready scaffolding, project plan, README | **Complete** |
 | Phase 2 | Module 1 — Containerization | Non-root Docker image, versioned tag (v1), automated tests, Git checkpoint | **Complete** |
-| Phase 3 | Module 2 — Vulnerability Shield | Trivy scan pipeline, security gate (HIGH/CRITICAL), JSON report, gate tests | **In Progress** |
-| Phase 4 | Secure Sandbox | Kubernetes deployment with restricted permissions and resource limits |
+| Phase 3 | Module 2 — Vulnerability Shield | Trivy scan pipeline, security gate (HIGH/CRITICAL), JSON report, gate tests | **Complete** |
+| Phase 4 | Module 3 — Secure Sandbox | Kubernetes deployment with restricted permissions and resource limits | **Complete** |
 | Phase 5 | Runtime Protection | Runtime monitoring, alert detection |
 | Phase 6 | Automated Response | Isolation/stop logic, clean replacement, AI triage |
 | Phase 7 | Integration & Polish | End-to-end pipeline, documentation, final reports, presentation |
@@ -129,8 +129,8 @@ Flask application into a clean, non-root Docker image tagged
 `secure-container-sandbox:v1`. Added automated tests. Established a
 Git checkpoint.
 
-**Phase 3 / Module 2 — Vulnerability Shield (IN PROGRESS).** Implementing
-the Trivy-based security gate:
+**Phase 3 / Module 2 — Vulnerability Shield (COMPLETE).** Implemented the
+Trivy-based security gate and approved by the project architect:
 
 - Scan Docker images using the official `aquasec/trivy` container image
   (no Trivy installation on the Windows host).
@@ -141,5 +141,49 @@ the Trivy-based security gate:
 - Provide cross-platform wrapper scripts (`scripts/scan-image.sh`,
   `scripts/scan-image.ps1`).
 - Add unit and integration tests for the gate logic.
+- Git checkpoint: `7e49649` "Complete Module 2 vulnerability shield".
 
-Modules 3–5 remain planned and are not yet implemented.
+**Phase 4 / Module 3 — Secure Sandbox (COMPLETE).** Implemented and
+validated against the live Docker Desktop Kubernetes cluster:
+
+- `k8s/namespace.yaml` — dedicated `secure-container-sandbox` namespace
+  with Pod Security Standards (`enforce/audit/warn: restricted`).
+- `k8s/deployment.yaml` — hardened Deployment of
+  `secure-container-sandbox:v1` with `imagePullPolicy: IfNotPresent`
+  (uses the local Docker Desktop image store; no registry push):
+  - pod securityContext: `runAsNonRoot: true`, `runAsUser: 100`,
+    `runAsGroup: 101`, `seccompProfile: RuntimeDefault`
+  - container securityContext: `allowPrivilegeEscalation: false`,
+    `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`
+  - resource requests 100m/64Mi, limits 500m/256Mi
+  - readiness + liveness probes on `GET /health` (port 5000)
+  - writable `/tmp` provided by a 16Mi `emptyDir` (root FS read-only)
+  - no privileged mode, no hostNetwork/hostPID, no hostPath,
+    no Docker socket
+- `k8s/service.yaml` — LoadBalancer Service; Docker Desktop's bundled
+  cloud provider (desktop-cloud-provider-kind) maps the external IP to
+  the local host, so the app is reachable at `http://localhost:5000`.
+  Not exposed publicly.
+- `scripts/verify-sandbox.sh` — live-cluster verification (~24 checks)
+  of namespace, workload, service, health endpoint, security context,
+  resources, and probes.
+
+**Validation results (all passed):**
+
+- Cluster `desktop-control-plane` Ready (Kubernetes v1.35.5).
+- Namespace Active with Pod Security `restricted` enforced.
+- Deployment `1/1` Available; pod `1/1 Running`.
+- Service LoadBalancer allocated (`172.18.0.5` → localhost).
+- `GET http://localhost:5000/` and `/health` respond correctly
+  (`{"status":"healthy"}`).
+- All security-context checks pass against the live Deployment spec
+  (non-root, no privilege escalation, ALL capabilities dropped,
+  read-only root FS, RuntimeDefault seccomp, not privileged, no
+  hostNetwork/hostPID).
+- All resource request/limit checks pass.
+- Both probes target `/health` on port 5000.
+- Process identity verified inside the running pod:
+  `uid=100(appuser) gid=101(appuser)` — genuinely non-root at runtime.
+
+Modules 4–5 remain planned and are not yet implemented.
+

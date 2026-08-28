@@ -1,0 +1,24 @@
+# Service exposing the sandbox application on the local machine (Module 3).
+#
+# LoadBalancer is used with Docker Desktop's bundled cloud provider
+# (desktop-cloud-provider-kind), which maps the external IP to the local
+# host automatically. The application is reachable at http://localhost:5000
+# and is NOT exposed publicly.
+apiVersion: v1
+kind: Service
+metadata:
+  name: secure-container-sandbox
+  namespace: secure-container-sandbox
+  labels:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: sandbox-app
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: sandbox-app
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+

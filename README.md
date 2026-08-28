@@ -6,9 +6,11 @@ image vulnerability scanning, Kubernetes runtime isolation, runtime
 activity monitoring, and AI-assisted automated response and
 recommendations.
 
-> ⚠️ **Phase 3 / Module 2 — Vulnerability Shield (in progress).** The Flask
-> application is Dockerized and now scanned with Trivy for HIGH/CRITICAL
-> vulnerabilities before deployment. Modules 3–5 are not yet implemented.
+> ✅ **Phase 4 / Module 3 — Secure Sandbox (complete).** The application
+> is Dockerized, gated by Trivy scanning, and deployed into a hardened
+> Kubernetes sandbox (non-root, read-only root filesystem, dropped
+> capabilities, resource limits). All sandbox validation checks pass.
+> Modules 4–5 are not yet implemented.
 
 ---
 
@@ -17,8 +19,8 @@ recommendations.
 | # | Module | Description | Status |
 |---|--------|-------------|--------|
 | 1 | **Containerization** | Dockerize the Flask application and publish a clean base image. | Complete |
-| 2 | **Vulnerability Shield** | Scan images with Trivy and gate unsafe images from deployment. | In Progress |
-| 3 | **Secure Sandbox** | Deploy through Kubernetes with restricted permissions and resource limits. | Planned |
+| 2 | **Vulnerability Shield** | Scan images with Trivy and gate unsafe images from deployment. | Complete |
+| 3 | **Secure Sandbox** | Deploy through Kubernetes with restricted permissions and resource limits. | Complete |
 | 4 | **Runtime Protection** | Monitor running containers and detect suspicious activity. | Planned |
 | 5 | **Automated Response** | Stop/isolate the affected container and deploy a clean replacement. | Planned |
 
@@ -28,7 +30,7 @@ Python • Flask • Docker • Trivy • Kubernetes • Linux • Bash • Git 
 
 ## Project Status
 
-- **Current phase:** Phase 3 / Module 2 — Vulnerability Shield
+- **Current phase:** Phase 5 — Runtime Protection (planned); Module 3 complete
 - **Target completion:** November 3/4, 2026
 - See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full development plan.
 
@@ -117,6 +119,88 @@ The tests include:
   for HIGH, CRITICAL, LOW, MEDIUM, and mixed severities.
 - **Integration tests** (real Trivy scan) verifying the actual image scan
   produces a valid report and the gate enforces the policy.
+
+## Secure Sandbox (Module 3)
+
+The gated image is deployed into a hardened Kubernetes sandbox. All
+workloads run in a dedicated namespace with Pod Security Standards
+enforced at the `restricted` level.
+
+### Prerequisites
+
+1. **Docker Desktop** with Kubernetes enabled:
+   *Settings → Kubernetes → Enable Kubernetes → Apply & Restart*
+   (or verify with `docker desktop kubernetes status`).
+2. **kubectl** (bundled with Docker Desktop) — verify with
+   `kubectl version --client` and `kubectl cluster-info`.
+3. The local image `secure-container-sandbox:v1` (Module 1). Docker
+   Desktop Kubernetes uses the local Docker image store directly —
+   the deployment sets `imagePullPolicy: IfNotPresent`, so **no
+   registry push is required**.
+
+### Deploy
+
+```bash
+kubectl apply -f k8s/namespace.yaml
+kubectl apply -f k8s/deployment.yaml
+kubectl apply -f k8s/service.yaml
+
+# Watch the pod come up
+kubectl -n secure-container-sandbox get pods -w
+```
+
+### Access the application
+
+The Service is a **LoadBalancer**; Docker Desktop's bundled cloud provider
+(desktop-cloud-provider-kind) maps the external IP to the local host:
+
+```bash
+curl http://localhost:5000/          # application info
+curl http://localhost:5000/health    # {"status":"healthy"}
+```
+
+### Security restrictions applied
+
+| Control | Value |
+|---------|-------|
+| Namespace | `secure-container-sandbox`, Pod Security `enforce: restricted` |
+| runAsNonRoot / runAsUser | `true` / `100` (matches image `appuser`) |
+| allowPrivilegeEscalation | `false` |
+| Linux capabilities | `drop: ["ALL"]` |
+| seccompProfile | `RuntimeDefault` |
+| readOnlyRootFilesystem | `true` (writable `/tmp` via 16Mi `emptyDir`) |
+| privileged / hostNetwork / hostPID | all disabled — never used |
+| Docker socket / hostPath | not mounted |
+| Resource requests | 100m CPU / 64Mi memory |
+| Resource limits | 500m CPU / 256Mi memory |
+
+### Health checks
+
+- **readinessProbe** — `GET /health` on port 5000 (every 10s)
+- **livenessProbe** — `GET /health` on port 5000 (every 20s)
+
+### Verify the sandbox
+
+```bash
+./scripts/verify-sandbox.sh
+```
+
+Runs ~24 checks against the **live cluster** (not just the YAML):
+namespace + Pod Security label, deployment availability, running pod,
+service, health endpoint, all security-context settings, resource
+requests/limits, and both health probes.
+
+**Validation result (Module 3):** ALL CHECKS PASSED. The running
+container was also verified inside the pod: the application process
+runs as `uid=100(appuser)` — genuinely non-root at runtime.
+
+### Remove the deployment
+
+```bash
+kubectl delete -f k8s/service.yaml
+kubectl delete -f k8s/deployment.yaml
+kubectl delete -f k8s/namespace.yaml
+```
 
 ## Docker
 

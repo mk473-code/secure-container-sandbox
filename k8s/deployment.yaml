@@ -1,0 +1,93 @@
+# Deployment for the Secure Container Sandbox Flask application (Module 3).
+#
+# Security design (deterministic, no AI involved):
+#   - Dedicated namespace (see namespace.yaml, Pod Security "restricted")
+#   - Non-root user (UID/GID matching the image's "appuser")
+#   - No privilege escalation, ALL Linux capabilities dropped
+#   - seccompProfile: RuntimeDefault
+#   - Read-only root filesystem; the app writes nothing at runtime
+#   - /tmp provided as an emptyDir (writable scratch, not persistent)
+#   - Resource requests/limits to contain CPU and memory usage
+#   - No privileged mode, no hostNetwork/hostPID, no hostPath, no Docker socket
+#
+# The image is local (built in Module 1); imagePullPolicy: IfNotPresent lets
+# Kubernetes use it directly from the Docker Desktop image store without
+# pushing to any registry.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: secure-container-sandbox
+  namespace: secure-container-sandbox
+  labels:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: sandbox-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: secure-container-sandbox
+      app.kubernetes.io/component: sandbox-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: secure-container-sandbox
+        app.kubernetes.io/component: sandbox-app
+    spec:
+      # ---- Pod-level security context ----
+      securityContext:
+        runAsNonRoot: true
+        # Matches the non-root "appuser" (UID 100) created in the Dockerfile
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: sandbox-app
+          image: secure-container-sandbox:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5000
+
+          # ---- Container-level security context ----
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          # ---- Resource controls (small Flask app, Docker Desktop dev) ----
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+
+          # ---- Health checks against the /health endpoint ----
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+
+          # ---- Minimal writable scratch space (root FS is read-only) ----
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
