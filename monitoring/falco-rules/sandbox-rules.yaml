@@ -1,0 +1,75 @@
+# Custom Falco rules for the Secure Container Sandbox (Module 4).
+#
+# These rules watch the `secure-container-sandbox` workload for activity
+# that its hardened configuration should never exhibit. They are
+# deterministic (no AI involved) and extend Falco's built-in rules.
+#
+# Note: the sandbox container runs a single Flask process. Any shell,
+# package manager, or sensitive-file access inside it is anomalous by
+# design and is treated as suspicious.
+
+# The sandbox app container image name, as seen by the container runtime.
+- list: sandbox_container_images
+  items:
+    - "secure-container-sandbox"
+
+- macro: sandbox_container
+  condition: (container and container.image.repository contains "secure-container-sandbox")
+
+# --- Rule 1: Shell spawned inside the sandbox container -------------------
+# The Flask app never spawns shells legitimately.
+- rule: Sandbox Shell Spawned
+  desc: Detect a shell being spawned inside the Secure Container Sandbox container.
+  condition: >
+    sandbox_container and
+    spawned_process and
+    proc.name in (bash, sh, dash, ash, zsh, fish, ksh, csh, tcsh)
+  output: >
+    Shell spawned inside sandbox container
+    (user=%user.name proc=%proc.name parent=%proc.pname
+    cmdline=%proc.cmdline container=%container.name image=%container.image.repository:%container.image.tag
+    event_type=%evt.type)
+  priority: CRITICAL
+  tags: [sandbox, runtime, shell]
+
+# --- Rule 2: Sensitive file access ----------------------------------------
+- rule: Sandbox Sensitive File Access
+  desc: Detect an attempt to read sensitive files inside the sandbox container.
+  condition: >
+    sandbox_container and
+    open_read and
+    fd.name in (/etc/shadow, /etc/sudoers, /root/.ssh, /root/.bash_history)
+  output: >
+    Sensitive file opened for reading inside sandbox container
+    (user=%user.name proc=%proc.name file=%fd.name
+    container=%container.name image=%container.image.repository:%container.image.tag)
+  priority: CRITICAL
+  tags: [sandbox, runtime, sensitive-file]
+
+# --- Rule 3: Package manager execution ------------------------------------
+- rule: Sandbox Package Manager Execution
+  desc: Detect package management activity inside the sandbox container.
+  condition: >
+    sandbox_container and
+    spawned_process and
+    proc.name in (apt, apt-get, dpkg, yum, dnf, rpm, apk, pip, pip3)
+  output: >
+    Package manager executed inside sandbox container
+    (user=%user.name proc=%proc.name cmdline=%proc.cmdline
+    container=%container.name image=%container.image.repository:%container.image.tag)
+  priority: WARNING
+  tags: [sandbox, runtime, package-management]
+
+# --- Rule 4: Unexpected binary execution ----------------------------------
+- rule: Sandbox Unexpected Binary Execution
+  desc: Detect well-known attack or network tooling being executed inside the sandbox container.
+  condition: >
+    sandbox_container and
+    spawned_process and
+    proc.name in (nc, ncat, netcat, socat, nmap, tcpdump, wget, curl, perl)
+  output: >
+    Unexpected tooling executed inside sandbox container
+    (user=%user.name proc=%proc.name cmdline=%proc.cmdline
+    container=%container.name image=%container.image.repository:%container.image.tag)
+  priority: WARNING
+  tags: [sandbox, runtime, tooling]

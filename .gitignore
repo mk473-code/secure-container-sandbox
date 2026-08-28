@@ -52,8 +52,11 @@ Desktop.ini
 
 # Project artifacts (generated later, kept ignored from foundation)
 k8s/manifests/
-monitoring/rules/
 security/reports/
+
+# Module 4: runtime monitoring generated artifacts
+monitoring/alerts/alert-log.jsonl
+monitoring/alerts/falco-stream.log
 
 # Trivy vulnerability scan cache (downloaded DB, temp)
 .trivy-cache/

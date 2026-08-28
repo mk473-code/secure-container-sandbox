@@ -6,11 +6,11 @@ image vulnerability scanning, Kubernetes runtime isolation, runtime
 activity monitoring, and AI-assisted automated response and
 recommendations.
 
-> ✅ **Phase 4 / Module 3 — Secure Sandbox (complete).** The application
-> is Dockerized, gated by Trivy scanning, and deployed into a hardened
-> Kubernetes sandbox (non-root, read-only root filesystem, dropped
-> capabilities, resource limits). All sandbox validation checks pass.
-> Modules 4–5 are not yet implemented.
+> ✅ **Phase 5 / Module 4 — Runtime Protection (complete).** The running
+> sandbox is monitored by Falco (modern-eBPF) with custom sandbox rules;
+> a deterministic detector classifies alerts into a JSON-lines log with
+> CI-ready exit codes. Demonstrated end-to-end on the live cluster.
+> Module 5 is not yet implemented.
 
 ---
 
@@ -21,7 +21,7 @@ recommendations.
 | 1 | **Containerization** | Dockerize the Flask application and publish a clean base image. | Complete |
 | 2 | **Vulnerability Shield** | Scan images with Trivy and gate unsafe images from deployment. | Complete |
 | 3 | **Secure Sandbox** | Deploy through Kubernetes with restricted permissions and resource limits. | Complete |
-| 4 | **Runtime Protection** | Monitor running containers and detect suspicious activity. | Planned |
+| 4 | **Runtime Protection** | Monitor running containers and detect suspicious activity. | Complete |
 | 5 | **Automated Response** | Stop/isolate the affected container and deploy a clean replacement. | Planned |
 
 ## Planned Technologies
@@ -30,7 +30,7 @@ Python • Flask • Docker • Trivy • Kubernetes • Linux • Bash • Git 
 
 ## Project Status
 
-- **Current phase:** Phase 5 — Runtime Protection (planned); Module 3 complete
+- **Current phase:** Phase 6 — Automated Response (planned); Module 4 complete
 - **Target completion:** November 3/4, 2026
 - See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full development plan.
 
@@ -200,6 +200,94 @@ runs as `uid=100(appuser)` — genuinely non-root at runtime.
 kubectl delete -f k8s/service.yaml
 kubectl delete -f k8s/deployment.yaml
 kubectl delete -f k8s/namespace.yaml
+```
+
+## Runtime Protection (Module 4)
+
+The running sandbox is monitored at the syscall level by **Falco**
+(official `falcosecurity/falco` Helm chart, modern-eBPF driver) running
+as a DaemonSet in a dedicated `monitoring` namespace. A deterministic
+Python detector (`monitoring/detector.py`) classifies Falco events and
+records alerts — no AI is involved in detection.
+
+### Architecture
+
+```
+Sandbox pod (Module 3 controls untouched)
+        │ syscalls
+        ▼
+Falco DaemonSet (monitoring namespace, privileged host access only there)
+        │ JSON events on stdout
+        ▼
+kubectl logs -f  →  monitoring/detector.py
+        │ classify (rule, severity, container, tags)
+        ▼
+monitoring/alerts/alert-log.jsonl  (JSON-lines audit trail)
+        ▼ exit codes 0/1/2 → consumed by Module 5 later
+```
+
+### Custom sandbox rules (`monitoring/falco-rules/sandbox-rules.yaml`)
+
+| Rule | Priority | Detects |
+|------|----------|---------|
+| Sandbox Shell Spawned | CRITICAL | any shell (`sh`, `bash`, …) in the sandbox |
+| Sandbox Sensitive File Access | CRITICAL | reads of `/etc/shadow`, `/etc/sudoers`, … |
+| Sandbox Package Manager Execution | WARNING | `apt`, `apk`, `pip`, … in the sandbox |
+| Sandbox Unexpected Binary Execution | WARNING | `nc`, `nmap`, `curl`, `wget`, … in the sandbox |
+
+The rules are scoped to the sandbox image only — other workloads
+(including Falco itself and cluster system pods) do not trigger them.
+
+### Installation (one-time)
+
+```bash
+helm repo add falcosecurity https://falcosecurity.github.io/charts
+helm upgrade --install falco falcosecurity/falco -n monitoring \
+    -f monitoring/falco-values.yaml
+```
+
+Notes:
+- The `monitoring` namespace is labeled
+  `pod-security.kubernetes.io/enforce=privileged` because Falco's
+  kernel-level event collection requires elevated host access. This is
+  isolated from the sandbox namespace and does not weaken Module 3.
+- Falco chart 4.x nests engine config under the `falco:` key in values
+  (`json_output: true` etc. — see `monitoring/falco-values.yaml`).
+
+### Running the detector
+
+```bash
+kubectl -n monitoring logs -f -l app.kubernetes.io/name=falco -c falco \
+    | python monitoring/detector.py
+```
+
+Exit codes (deterministic contract for Module 5):
+- `0` — no alerts observed
+- `1` — at least one CRITICAL/ERROR alert observed
+- `2` — only WARNING-or-lower alerts observed
+- `3` — usage error
+
+Alerts are appended to `monitoring/alerts/alert-log.jsonl` (generated
+artifact, ignored by Git).
+
+### Demonstrating detection
+
+```bash
+./scripts/demo-runtime-detection.sh
+```
+
+Starts streaming Falco output, generates real suspicious activity
+inside the sandbox pod via `kubectl exec` (shell spawn; `/etc/shadow`
+read attempt), runs the detector, and prints the captured alerts.
+Validated on the live cluster: **7 CRITICAL alerts captured**.
+
+### Automated tests
+
+17 detector unit tests (synthetic Falco events) verify parsing,
+classification, severity ordering, and exit-code behavior:
+
+```bash
+PYTHONPATH=. python -m unittest tests.test_detector -v
 ```
 
 ## Docker

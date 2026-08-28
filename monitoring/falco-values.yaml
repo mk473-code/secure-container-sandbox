@@ -1,0 +1,102 @@
+# Helm values for the Falco runtime-security DaemonSet (Module 4).
+#
+# Deployment decisions:
+#   - Installed into the dedicated `monitoring` namespace, which is
+#     labeled `pod-security.kubernetes.io/enforce=privileged`. Falco's
+#     kernel-level event collection requires elevated host access; this
+#     is isolated from (and does not weaken) the restricted sandbox
+#     namespace used by the application.
+#   - Driver: modern_ebpf (CO-RE) — no kernel modules to build, works
+#     with the WSL2 5.15 kernel used by Docker Desktop on this machine.
+#   - JSON output with the rule/output fields included, so the
+#     `monitoring/detector.py` layer can parse alerts machine-readably.
+#   - One node only (Docker Desktop single control-plane node), so a
+#     DaemonSet provides full coverage.
+
+driver:
+  kind: modern_ebpf
+
+collector:
+  enabled: true
+
+tty: true
+
+# JSON output with the rule/output fields included, so the
+# `monitoring/detector.py` layer can parse alerts machine-readably.
+# (Falco chart 4.x nests engine configuration under the `falco:` key.)
+falco:
+  json_output: true
+  json_include_output_property: true
+  json_include_tags_property: true
+  priority: debug
+
+customRules:
+  sandbox-rules.yaml: |-
+    # Custom Falco rules for the Secure Container Sandbox (Module 4).
+    # (Full file committed at monitoring/falco-rules/sandbox-rules.yaml;
+    #  the identical content is inlined here for helm install.)
+    - list: sandbox_container_images
+      items:
+        - "secure-container-sandbox"
+
+    - macro: sandbox_container
+      condition: (container and container.image.repository contains "secure-container-sandbox")
+
+    - rule: Sandbox Shell Spawned
+      desc: Detect a shell being spawned inside the Secure Container Sandbox container.
+      condition: >
+        sandbox_container and
+        spawned_process and
+        proc.name in (bash, sh, dash, ash, zsh, fish, ksh, csh, tcsh)
+      output: >
+        Shell spawned inside sandbox container
+        (user=%user.name proc=%proc.name parent=%proc.pname
+        cmdline=%proc.cmdline container=%container.name image=%container.image.repository:%container.image.tag
+        event_type=%evt.type)
+      priority: CRITICAL
+      tags: [sandbox, runtime, shell]
+
+    - rule: Sandbox Sensitive File Access
+      desc: Detect an attempt to read sensitive files inside the sandbox container.
+      condition: >
+        sandbox_container and
+        open_read and
+        fd.name in (/etc/shadow, /etc/sudoers, /root/.ssh, /root/.bash_history)
+      output: >
+        Sensitive file opened for reading inside sandbox container
+        (user=%user.name proc=%proc.name file=%fd.name
+        container=%container.name image=%container.image.repository:%container.image.tag)
+      priority: CRITICAL
+      tags: [sandbox, runtime, sensitive-file]
+
+    - rule: Sandbox Package Manager Execution
+      desc: Detect package management activity inside the sandbox container.
+      condition: >
+        sandbox_container and
+        spawned_process and
+        proc.name in (apt, apt-get, dpkg, yum, dnf, rpm, apk, pip, pip3)
+      output: >
+        Package manager executed inside sandbox container
+        (user=%user.name proc=%proc.name cmdline=%proc.cmdline
+        container=%container.name image=%container.image.repository:%container.image.tag)
+      priority: WARNING
+      tags: [sandbox, runtime, package-management]
+
+    - rule: Sandbox Unexpected Binary Execution
+      desc: Detect well-known attack or network tooling being executed inside the sandbox container.
+      condition: >
+        sandbox_container and
+        spawned_process and
+        proc.name in (nc, ncat, netcat, socat, nmap, tcpdump, wget, curl, perl)
+      output: >
+        Unexpected tooling executed inside sandbox container
+        (user=%user.name proc=%proc.name cmdline=%proc.cmdline
+        container=%container.name image=%container.image.repository:%container.image.tag)
+      priority: WARNING
+      tags: [sandbox, runtime, tooling]
+
+# The single control-plane node must be tolerated for the DaemonSet.
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule

@@ -49,7 +49,7 @@ remain the authoritative enforcement layer.
 | 1 | Containerization | Package the Flask application into a reproducible, versioned Docker image. | Docker, Python, Flask | **Complete** |
 | 2 | Vulnerability Shield | Scan images for CVEs and block unsafe images from deployment. | Trivy (Docker container), policy gates | **Complete** |
 | 3 | Secure Sandbox | Run containers on Kubernetes with least-privilege isolation. | Kubernetes, RBAC, PSP/PSA, OPA/Gatekeeper, resource limits | **Complete** |
-| 4 | Runtime Protection | Detect anomalous or malicious container behavior at runtime. | Falco, eBPF, syscall tracing, audit logs | Planned |
+| 4 | Runtime Protection | Detect anomalous or malicious container behavior at runtime. | Falco, eBPF, syscall tracing, audit logs | **Complete** |
 | 5 | Automated Response | Isolate/stop compromised containers and deploy clean replacements. | Kubernetes API, Bash, CI/CD hooks, AI triage | Planned |
 
 ## 5. Planned Technologies
@@ -114,8 +114,8 @@ tested, and documented by this date.
 | Phase 2 | Module 1 — Containerization | Non-root Docker image, versioned tag (v1), automated tests, Git checkpoint | **Complete** |
 | Phase 3 | Module 2 — Vulnerability Shield | Trivy scan pipeline, security gate (HIGH/CRITICAL), JSON report, gate tests | **Complete** |
 | Phase 4 | Module 3 — Secure Sandbox | Kubernetes deployment with restricted permissions and resource limits | **Complete** |
-| Phase 5 | Runtime Protection | Runtime monitoring, alert detection |
-| Phase 6 | Automated Response | Isolation/stop logic, clean replacement, AI triage |
+| Phase 5 | Module 4 — Runtime Protection | Falco runtime monitoring, suspicious-activity detection, alert logging | **Complete** |
+| Phase 6 | Module 5 — Automated Response | Isolation/stop logic, clean replacement, AI triage |
 | Phase 7 | Integration & Polish | End-to-end pipeline, documentation, final reports, presentation |
 
 ## 11. Current Status
@@ -185,5 +185,52 @@ validated against the live Docker Desktop Kubernetes cluster:
 - Process identity verified inside the running pod:
   `uid=100(appuser) gid=101(appuser)` — genuinely non-root at runtime.
 
-Modules 4–5 remain planned and are not yet implemented.
+**Phase 5 / Module 4 — Runtime Protection (COMPLETE).** Implemented and
+validated against the live cluster:
+
+- **Falco DaemonSet** (official `falcosecurity/falco` Helm chart,
+  revision 3) in a dedicated `monitoring` namespace using the
+  **modern-eBPF** driver (CO-RE — no kernel modules; works with the
+  WSL2 5.15 kernel of Docker Desktop).
+- `monitoring/falco-values.yaml` — chart values: JSON output with
+  output/tags properties, debug priority, control-plane toleration.
+  (Falco chart 4.x nests engine config under the `falco:` key.)
+- `monitoring/falco-rules/sandbox-rules.yaml` — four custom rules scoped
+  to the sandbox image only: shell spawn (CRITICAL), sensitive-file
+  access (CRITICAL), package-manager execution (WARNING), unexpected
+  tooling (WARNING). `python/python3` deliberately excluded from the
+  tooling rule to avoid false positives on the app's own entrypoint.
+- `monitoring/detector.py` — deterministic detection layer: parses
+  Falco JSON events, classifies sandbox-rule alerts, appends a
+  JSON-lines audit trail to `monitoring/alerts/alert-log.jsonl`, and
+  returns CI-ready exit codes (0 clean / 1 CRITICAL / 2 WARNING / 3
+  usage) as the contract for Module 5. Detection only — never modifies
+  the workload; no AI involved.
+- `scripts/demo-runtime-detection.sh` — reproducible end-to-end demo:
+  streams Falco output, triggers real suspicious activity inside the
+  sandbox pod via `kubectl exec` (shell spawn; `/etc/shadow` read
+  attempt; legitimate health check that must not alert), runs the
+  detector, prints captured alerts.
+- `tests/test_detector.py` — 17 unit tests (synthetic Falco events):
+  parsing, classification, severity ordering, exit codes, pipeline.
+- `.gitignore` — generated alert artifacts excluded; fixed stale
+  `monitoring/rules/` entry.
+
+**Least-privilege note:** Falco requires privileged host access to
+collect syscalls; it runs only in the `monitoring` namespace (labeled
+`pod-security.kubernetes.io/enforce=privileged`). The sandbox namespace
+keeps its `restricted` Pod Security enforcement; no Module 3 control
+was weakened, and no host resources are exposed to the sandbox.
+
+**Validation results (all passed):**
+
+- Falco pod `2/2 Running`; startup log shows
+  `Opening 'syscall' source with modern BPF probe` and
+  `sandbox-rules.yaml: Ok`; `json_output: true` confirmed in the pod.
+- Full test suite: 34 tests OK (17 detector + 17 prior).
+- Live demo on the cluster: **7 CRITICAL alerts captured** from real
+  shell-spawn and `/etc/shadow`-read triggers; legitimate `GET /health`
+  produced no alert (no false positives observed).
+
+Module 5 remains planned and is not yet implemented.
 
