@@ -75,6 +75,9 @@ def classify_event(event: dict) -> dict | None:
         or fields.get("container.name")
     image = (event.get("container", {}) or {}).get("image") \
         or fields.get("container.image.repository")
+    # Workload identification for Module 5 response scoping (additive).
+    namespace = fields.get("k8s.ns.name") or event.get("namespace_name")
+    pod = fields.get("k8s.pod.name") or event.get("pod_name")
 
     return {
         "time": event_time,
@@ -83,6 +86,8 @@ def classify_event(event: dict) -> dict | None:
         "output": output,
         "container": container,
         "image": image,
+        "namespace": namespace,
+        "pod": pod,
         "tags": event.get("tags", []),
     }
 

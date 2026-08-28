@@ -6,11 +6,12 @@ image vulnerability scanning, Kubernetes runtime isolation, runtime
 activity monitoring, and AI-assisted automated response and
 recommendations.
 
-> ✅ **Phase 5 / Module 4 — Runtime Protection (complete).** The running
-> sandbox is monitored by Falco (modern-eBPF) with custom sandbox rules;
-> a deterministic detector classifies alerts into a JSON-lines log with
-> CI-ready exit codes. Demonstrated end-to-end on the live cluster.
-> Module 5 is not yet implemented.
+> ✅ **Phase 6 / Module 5 — Automated Response (complete).** A deterministic
+> response handler consumes Module 4 alerts and, on a CRITICAL event,
+> isolates and replaces the affected sandbox workload, verifies the clean
+> replacement is healthy and still hardened, and records the full incident.
+> Demonstrated end-to-end on the live cluster. All five modules are now
+> complete.
 
 ---
 
@@ -22,7 +23,7 @@ recommendations.
 | 2 | **Vulnerability Shield** | Scan images with Trivy and gate unsafe images from deployment. | Complete |
 | 3 | **Secure Sandbox** | Deploy through Kubernetes with restricted permissions and resource limits. | Complete |
 | 4 | **Runtime Protection** | Monitor running containers and detect suspicious activity. | Complete |
-| 5 | **Automated Response** | Stop/isolate the affected container and deploy a clean replacement. | Planned |
+| 5 | **Automated Response** | Stop/isolate the affected container and deploy a clean replacement. | Complete |
 
 ## Planned Technologies
 
@@ -30,7 +31,7 @@ Python • Flask • Docker • Trivy • Kubernetes • Linux • Bash • Git 
 
 ## Project Status
 
-- **Current phase:** Phase 6 — Automated Response (planned); Module 4 complete
+- **Current phase:** All five modules complete; Phase 7 — Integration & Polish (docs, final reports, presentation)
 - **Target completion:** November 3/4, 2026
 - See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full development plan.
 
@@ -289,6 +290,71 @@ classification, severity ordering, and exit-code behavior:
 ```bash
 PYTHONPATH=. python -m unittest tests.test_detector -v
 ```
+
+## Automated Response (Module 5)
+
+Consumes Module 4 alerts and executes a deterministic, narrowly-scoped
+response policy. Response logic is fully separated from detection
+(`monitoring/response.py`).
+
+### Response policy
+
+| Severity | Action |
+|----------|--------|
+| CRITICAL / ERROR | **isolate + replace + verify** (scale Deployment to 0, scale back to 1 for a fresh pod from the same gated image, confirm rollout, health, and Module 3 controls) |
+| WARNING | log / observe only — never destructive |
+| unknown rule | no action |
+| out-of-scope workload | no action (recorded as skipped) |
+
+**Hard scoping:** only `deployment/secure-container-sandbox` in namespace
+`secure-container-sandbox` can ever be touched. Any other workload is
+refused. The policy also requires the alert rule to be a known Module 4
+sandbox rule — an arbitrary "CRITICAL" label is not sufficient to trigger
+a response.
+
+### DRY-RUN mode
+
+`--dry-run` plans and records every step without executing any cluster
+command — safe for testing and demonstration. A CRITICAL dry-run returns
+exit code `1` with `result: dry_run_planned`.
+
+### Incident audit log
+
+Each incident is appended to `monitoring/incidents/incident-log.jsonl`
+(generated artifact, ignored by Git) and includes:
+
+- timestamp, event rule, event output, severity
+- affected namespace/deployment/pod
+- response action
+- step-by-step result (isolate / replace / rollout / health / security)
+- replacement status and verification result
+
+### Demonstrating automated response
+
+```bash
+# Safe dry-run (no cluster changes)
+./scripts/demo-automated-response.sh --dry-run
+
+# Full live demonstration (replaces the workload)
+./scripts/demo-automated-response.sh
+```
+
+The demo shows: **NORMAL** (pod running, `/health` healthy) → **ATTACK**
+(shell in the sandbox pod) → **DETECTION** (Falco → detector →
+CRITICAL) → **RESPONSE** (isolate + replace) → **RECOVERY** (new pod
+Ready, `/health` healthy) → **AUDIT** (incident recorded) →
+**SECURITY** (Module 3 controls re-verified intact; unrelated workloads
+unchanged).
+
+### Automated tests
+
+```bash
+PYTHONPATH=. python -m unittest tests.test_response -v
+```
+
+15 tests (kubectl mocked, no cluster required) cover CRITICAL response,
+WARNING non-destructive behavior, unknown-event handling, workload
+scoping, dry-run behavior, replacement verification, and failure handling.
 
 ## Docker
 

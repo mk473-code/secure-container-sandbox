@@ -50,7 +50,7 @@ remain the authoritative enforcement layer.
 | 2 | Vulnerability Shield | Scan images for CVEs and block unsafe images from deployment. | Trivy (Docker container), policy gates | **Complete** |
 | 3 | Secure Sandbox | Run containers on Kubernetes with least-privilege isolation. | Kubernetes, RBAC, PSP/PSA, OPA/Gatekeeper, resource limits | **Complete** |
 | 4 | Runtime Protection | Detect anomalous or malicious container behavior at runtime. | Falco, eBPF, syscall tracing, audit logs | **Complete** |
-| 5 | Automated Response | Isolate/stop compromised containers and deploy clean replacements. | Kubernetes API, Bash, CI/CD hooks, AI triage | Planned |
+| 5 | Automated Response | Isolate/stop compromised containers and deploy clean replacements. | Kubernetes API, Bash, CI/CD hooks, AI triage | **Complete** |
 
 ## 5. Planned Technologies
 
@@ -115,7 +115,7 @@ tested, and documented by this date.
 | Phase 3 | Module 2 — Vulnerability Shield | Trivy scan pipeline, security gate (HIGH/CRITICAL), JSON report, gate tests | **Complete** |
 | Phase 4 | Module 3 — Secure Sandbox | Kubernetes deployment with restricted permissions and resource limits | **Complete** |
 | Phase 5 | Module 4 — Runtime Protection | Falco runtime monitoring, suspicious-activity detection, alert logging | **Complete** |
-| Phase 6 | Module 5 — Automated Response | Isolation/stop logic, clean replacement, AI triage |
+| Phase 6 | Module 5 — Automated Response | Deterministic isolate/replace/verify response, DRY-RUN, incident audit log | **Complete** |
 | Phase 7 | Integration & Polish | End-to-end pipeline, documentation, final reports, presentation |
 
 ## 11. Current Status
@@ -232,5 +232,49 @@ was weakened, and no host resources are exposed to the sandbox.
   shell-spawn and `/etc/shadow`-read triggers; legitimate `GET /health`
   produced no alert (no false positives observed).
 
-Module 5 remains planned and is not yet implemented.
+**Phase 6 / Module 5 — Automated Response (COMPLETE).** Implemented and
+validated end-to-end on the live cluster:
+
+- `monitoring/response.py` — deterministic, scoped response handler
+  (fully separated from detection). Policy:
+  - CRITICAL/ERROR → isolate (scale Deployment to 0) + replace (scale to
+    1, fresh pods from the same gated image/spec) + verify (rollout,
+    `/health`, and all Module 3 security controls).
+  - WARNING → log/observe only (never destructive).
+  - Unknown rule → no action (an arbitrary severity label is insufficient).
+  - Out-of-scope workload → refused and recorded as skipped.
+  - Hard scoping: only `deployment/secure-container-sandbox` in namespace
+    `secure-container-sandbox` is ever touched.
+  - **DRY-RUN** (`--dry-run`) plans/records every step with zero cluster
+    changes.
+  - Incident audit log → `monitoring/incidents/incident-log.jsonl`
+    (timestamp, event, severity, workload, response action, step results,
+    replacement status, verification).
+- `scripts/demo-automated-response.sh` — reproducible live demo
+  (NORMAL → ATTACK → DETECTION → RESPONSE → RECOVERY → AUDIT → SECURITY).
+- `tests/test_response.py` — 15 automated tests (kubectl mocked): CRITICAL
+  response, WARNING non-destructive, unknown handling, workload scoping,
+  dry-run, replacement verification, failure handling.
+- `monitoring`/`detector.py` — additive: alert now carries `namespace`
+  and `pod` fields for response scoping (Module 4 contract/exit codes
+  unchanged).
+- `.gitignore` — generated incident log excluded.
+
+**Validated live on the cluster (real replacement, not simulated):**
+
+- Dry-run: 2 CRITICAL alerts → `dry_run_planned`, exit 1, zero cluster
+  changes.
+- Live demo: CRITICAL shell event detected → isolate + replace executed →
+  new pod Running and `/health` healthy → incident recorded with
+  `result: response_complete` → `verify-sandbox.sh` ALL CHECKS PASSED.
+- Recovery confirmed by pod identity change
+  (`...-lkzq2` → new pod), Deployment restored to 1 replica.
+- Unrelated workloads untouched (coredns unchanged; only the sandbox
+  deployment exists in its namespace).
+- Namespace Pod Security still `restricted`.
+- Full test suite: 49 tests OK (Module 5 response 15 + Module 4 detector
+  17 + prior 17).
+
+All five modules are complete. AI-assisted analysis and AWS/cloud
+integration remain planned and are not yet implemented.
 
