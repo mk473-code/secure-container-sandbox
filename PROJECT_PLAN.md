@@ -77,7 +77,9 @@ AI is used to:
 
 **Principle:** AI augments — it never replaces — deterministic security
 policies. All deployment and response actions are enforced by code and
-policy, with AI input reviewed by the team or surfaced as recommendations.
+policy, with AI input reviewed by the team or surfaced as recommendations
+only. The AI layer is read-only and never invokes kubectl, scales
+workloads, or overrides the Module 5 automated response.
 
 ## 7. Cloud Integration (Planned, Later Stage)
 
@@ -116,7 +118,8 @@ tested, and documented by this date.
 | Phase 4 | Module 3 — Secure Sandbox | Kubernetes deployment with restricted permissions and resource limits | **Complete** |
 | Phase 5 | Module 4 — Runtime Protection | Falco runtime monitoring, suspicious-activity detection, alert logging | **Complete** |
 | Phase 6 | Module 5 — Automated Response | Deterministic isolate/replace/verify response, DRY-RUN, incident audit log | **Complete** |
-| Phase 7 | Integration & Polish | End-to-end pipeline, documentation, final reports, presentation |
+| Phase 7 | Module 6 — Cloud Integration (AWS archival layer) | S3 archival of security artifacts, least-privilege IAM, CloudWatch Logs mirroring, dry-run safe | **Complete** |
+| Phase 8 | Integration & Polish | End-to-end pipeline, documentation, final reports, presentation |
 
 ## 11. Current Status
 
@@ -275,6 +278,8 @@ validated end-to-end on the live cluster:
 - Full test suite: 49 tests OK (Module 5 response 15 + Module 4 detector
   17 + prior 17).
 
-All five modules are complete. AI-assisted analysis and AWS/cloud
-integration remain planned and are not yet implemented.
+All five enforcement modules are complete. AI-assisted analysis is
+implemented (Module 7) and remains advisory-only, outside the enforcement
+path. AWS/cloud integration is now completed as a pure archival layer
+(Module 6).
 

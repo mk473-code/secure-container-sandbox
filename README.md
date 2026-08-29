@@ -24,14 +24,15 @@ recommendations.
 | 3 | **Secure Sandbox** | Deploy through Kubernetes with restricted permissions and resource limits. | Complete |
 | 4 | **Runtime Protection** | Monitor running containers and detect suspicious activity. | Complete |
 | 5 | **Automated Response** | Stop/isolate the affected container and deploy a clean replacement. | Complete |
+| 6 | **Cloud Integration (AWS archival)** | Durable S3 archival of security artifacts + CloudWatch Logs mirror, least-privilege IAM. | Complete |
 
 ## Planned Technologies
 
-Python • Flask • Docker • Trivy • Kubernetes • Linux • Bash • Git • GitHub • Cloud Container Registry • Runtime security tooling • AI-assisted security analysis • AWS/Cloud services
+Python • Flask • Docker • Trivy • Kubernetes • Linux • Bash • Git • GitHub • Cloud Container Registry • Runtime security tooling • AI-assisted security analysis (local model, advisory-only) • AWS (archival layer only)
 
 ## Project Status
 
-- **Current phase:** All five modules complete; Phase 7 — Integration & Polish (docs, final reports, presentation)
+- **Current phase:** Integration & Polish — all six modules complete
 - **Target completion:** November 3/4, 2026
 - See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full development plan.
 
@@ -40,10 +41,12 @@ Python • Flask • Docker • Trivy • Kubernetes • Linux • Bash • Git 
 ```
 app/                 # Application source code (Flask)
 tests/               # Unit and integration tests
-scripts/             # Build, setup, and automation scripts
+scripts/             # Build, setup, automation, and sync scripts
 security/            # Vulnerability reports and security policies
-monitoring/          # Runtime monitoring and alerting configuration
+monitoring/          # Runtime monitoring, response, AI analysis, AWS config
+  monitoring/aws/    # AWS integration: IAM policy, .env.example, docs
 k8s/                 # Kubernetes manifests (added in Module 3)
+ai/                  # AI-assisted security analysis (advisory-only)
 docs/                # Architecture, reports, and presentation materials
   docs/architecture/
   docs/reports/
@@ -296,6 +299,65 @@ PYTHONPATH=. python -m unittest tests.test_detector -v
 Consumes Module 4 alerts and executes a deterministic, narrowly-scoped
 response policy. Response logic is fully separated from detection
 (`monitoring/response.py`).
+
+## Cloud Integration — AWS Archival (Module 6)
+
+AWS is an **archival/observability layer only**. It does not replace or
+control the local Kubernetes sandbox, the Trivy security gate, Falco
+detection, or the Module 5 automated response. Enforcement remains 100 %
+local and deterministic.
+
+### AWS services used
+
+| Service | Purpose |
+|---|---|
+| **Amazon S3** | Version-enabled archive bucket for incident logs, AI analysis logs, and reports. |
+| **Amazon CloudWatch Logs** | Mirror structured analysis records for centralized querying. |
+| **IAM** | Least-privilege user/role (see `monitoring/aws/iam-policy.json`). |
+
+No other AWS services are used. No credentials are hardcoded in the repo.
+
+### Prerequisites
+
+1. Install the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html).
+2. (Once) create an S3 bucket with versioning enabled and **no public access**,
+   e.g. `secure-sandbox-audit-<yourname>`.
+3. (Once) create an IAM user/role with the policy in `monitoring/aws/iam-policy.json`.
+4. Configure locally: `aws configure --profile secure-sandbox`
+5. Create `monitoring/aws/.env` from `monitoring/aws/.env.example` and set:
+   - `AWS_BUCKET`, `AWS_REGION`, and (optionally) `AWS_PROFILE`,
+     `AWS_LOG_GROUP`.
+
+### Usage
+
+```bash
+# Dry-run first — ZERO AWS calls (safe to run anytime).
+./scripts/sync-to-aws.sh --dry-run
+
+# Real sync (only when AWS is configured). Uploads:
+#   monitoring/incidents/incident-log.jsonl      -> s3://<bucket>/incidents/...
+#   monitoring/analysis/analysis-log.jsonl       -> s3://<bucket>/analysis/...
+#   docs/reports/*.md (if present)              -> s3://<bucket>/reports/...
+# A summary is also mirrored to the configured CloudWatch Logs group.
+./scripts/sync-to-aws.sh
+```
+
+PowerShell: `..\scripts\sync-to-aws.ps1 --dry-run` / `..\scripts\analyze.ps1`.
+
+If AWS configuration is missing, the scripts fail safely and perform **no**
+AWS operations. `.env` and `.secrets/` are gitignored — never committed.
+
+### Expected monthly cost (student account)
+
+- **S3:** ~$0.023/GB/month + $0.005/1 000 requests — effectively **$0** for a
+  year of JSONL (well under 10 MB), within the free tier.
+- **CloudWatch Logs:** covered by the free tier for small volumes (< $1/mo).
+- **IAM:** $0.
+
+### Removal
+
+Delete the bucket and IAM user/role you created. No cluster or pipeline
+components are affected.
 
 ### Response policy
 

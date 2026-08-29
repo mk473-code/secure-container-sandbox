@@ -65,6 +65,10 @@ monitoring/incidents/incident-log.jsonl
 monitoring/analysis/
 ai/.secrets/
 
+# Module 6: AWS integration config (local credentials, never committed)
+monitoring/aws/.env
+monitoring/aws/.secrets/
+
 # Trivy vulnerability scan cache (downloaded DB, temp)
 .trivy-cache/
 

@@ -1,0 +1,28 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "S3ArchiveReadWrite",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::secure-sandbox-audit-CHANGE-ME",
+        "arn:aws:s3:::secure-sandbox-audit-CHANGE-ME/*"
+      ]
+    },
+    {
+      "Sid": "CloudWatchLogsMirror",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:*:*:log-group:/secure-container-sandbox/security:*"
+    }
+  ]
+}
