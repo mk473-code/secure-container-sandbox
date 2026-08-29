@@ -1,285 +1,814 @@
-# Secure Container Sandbox — Project Plan
+Secure Container Sandbox
 
-## 1. Project Objective
+A four-member academic project that builds a hardened, container-based sandbox
+for running untrusted workloads. The project implements defense-in-depth
+security across containerization, vulnerability scanning, Kubernetes isolation,
+runtime monitoring, automated response, AWS archival/observability, and
+AI-assisted security analysis.
 
-Build a layered, defense-in-depth container sandbox that can safely
-execute untrusted workloads. The system validates container images before
-deployment, isolates them at runtime through Kubernetes, monitors their
-behavior for suspicious activity, and automatically responds to detected
-threats — augmented by an AI analysis layer that interprets findings and
-recommends actions while never acting as the sole enforcement mechanism.
+Project status: All seven modules are implemented. Modules 1–5 provide
+the authoritative enforcement path, Module 6 provides AWS archival and
+observability, and Module 7 provides advisory-only AI-assisted analysis.
+The AI layer never makes or overrides enforcement decisions.
 
-## 2. Problem Statement
+Modules
 
-Modern development teams ship containerized applications faster than
-ever, but container supply-chain and runtime risks remain significant:
-vulnerable base images are deployed, containers run with excessive
-privileges, anomalous runtime behavior goes undetected, and incident
-response is slow and manual. There is a need for an integrated,
-automated pipeline that combines deterministic security controls with
-AI-assisted analysis to protect a container workload end-to-end.
+#
 
-## 3. Proposed Solution
+Module
 
-A five-module pipeline implemented incrementally across development
-phases:
+Description
 
-- **Build & Containerize** a Flask application into a minimal Docker
-  image.
-- **Scan & Gate** the image with Trivy; prevent unsafe images from
-  reaching the cluster through policy checks.
-- **Deploy & Isolate** workloads on Kubernetes with restricted
-  permissions, pod security standards, and resource limits.
-- **Monitor & Detect** runtime activity using runtime security tooling
-  to identify suspicious behavior.
-- **Respond & Recover** by isolating or stopping compromised containers
-  and replacing them with clean instances — guided by deterministic
-  policies and AI-assisted analysis.
+Status
 
-An AI layer supports **reporting and recommendations** (vulnerability
-report analysis, runtime alert triage, security explanations, incident
-summarization, and remediation advice). Deterministic controls
-(Trivy policies, Kubernetes Policy-as-Code, runtime policy engines)
-remain the authoritative enforcement layer.
+1
 
-## 4. Five Modules
+Containerization
 
-| Module | Name | Goal | Key Technologies |
-|--------|------|------|------------------|
-| 1 | Containerization | Package the Flask application into a reproducible, versioned Docker image. | Docker, Python, Flask | **Complete** |
-| 2 | Vulnerability Shield | Scan images for CVEs and block unsafe images from deployment. | Trivy (Docker container), policy gates | **Complete** |
-| 3 | Secure Sandbox | Run containers on Kubernetes with least-privilege isolation. | Kubernetes, RBAC, PSP/PSA, OPA/Gatekeeper, resource limits | **Complete** |
-| 4 | Runtime Protection | Detect anomalous or malicious container behavior at runtime. | Falco, eBPF, syscall tracing, audit logs | **Complete** |
-| 5 | Automated Response | Isolate/stop compromised containers and deploy clean replacements. | Kubernetes API, Bash, CI/CD hooks, AI triage | **Complete** |
+Dockerize the Flask application into a reproducible, non-root image.
 
-## 5. Planned Technologies
+Complete
 
-- **Languages / Frameworks:** Python, Flask, Bash
-- **Container / Orchestration:** Docker, Kubernetes (kind/k3s for local dev)
-- **Security Scanning:** Trivy, Grype, Syft
-- **Policy / Governance:** Kubernetes Policy-as-Code (OPA/Gatekeeper)
-- **Runtime Security:** Falco, eBPF-based tooling
-- **Observability:** Logging, metrics, audit
-- **Infrastructure:** Linux, Cloud Container Registry, AWS (later stage)
-- **AI Layer:** LLM-assisted analysis and recommendations (not a sole
-  enforcement mechanism)
-- **Version Control / CI:** Git, GitHub
+2
 
-## 6. AI Layer
+Vulnerability Shield
 
-AI is used to:
+Scan images with Trivy and block images containing HIGH or CRITICAL vulnerabilities.
 
-- Analyze vulnerability scan reports and summarize risk.
-- Triage runtime security alerts and reduce noise.
-- Provide clear security explanations for findings.
-- Summarize incidents for human review.
-- Recommend remediation actions and hardening suggestions.
+Complete
 
-**Principle:** AI augments — it never replaces — deterministic security
-policies. All deployment and response actions are enforced by code and
-policy, with AI input reviewed by the team or surfaced as recommendations
-only. The AI layer is read-only and never invokes kubectl, scales
-workloads, or overrides the Module 5 automated response.
+3
 
-## 7. Cloud Integration (Planned, Later Stage)
+Secure Sandbox
 
-Cloud services (AWS) and a managed Cloud Container Registry are planned
-for integration in a later phase (after the sandbox is proven locally).
-This includes IAM identity, managed Kubernetes (EKS), container registry
-scanning, and cloud-native monitoring — to be designed and documented
-during the relevant phase.
+Deploy the workload on Kubernetes with restricted permissions, resource limits, and hardened container settings.
 
-## 8. Four-Member Team
+Complete
 
-A four-member academic team is assumed for this project:
+4
 
-| Role | Responsibilities |
-|------|------------------|
-| Member 1 | Containerization, Docker, CI/CD, build pipeline |
-| Member 2 | Vulnerability Shield, image scanning, policy gates |
-| Member 3 | Secure Sandbox (Kubernetes), RBAC, resource limits |
-| Member 4 | Runtime Protection, monitoring, automated response |
+Runtime Protection
 
-Roles are flexible — the small team size encourages collaboration across
-modules and shared ownership of quality, testing, and documentation.
+Monitor runtime activity with Falco and deterministically classify suspicious events.
 
-## 9. Target Completion
+Complete
 
-**November 3/4, 2026.** All five modules are expected to be functional,
-tested, and documented by this date.
+5
 
-## 10. Development Phases
+Automated Response
 
-| Phase | Focus | Deliverables |
-|-------|-------|--------------|
-| Phase 1 | Foundation | Directory structure, minimal Flask app, Dockerfile, CI-ready scaffolding, project plan, README | **Complete** |
-| Phase 2 | Module 1 — Containerization | Non-root Docker image, versioned tag (v1), automated tests, Git checkpoint | **Complete** |
-| Phase 3 | Module 2 — Vulnerability Shield | Trivy scan pipeline, security gate (HIGH/CRITICAL), JSON report, gate tests | **Complete** |
-| Phase 4 | Module 3 — Secure Sandbox | Kubernetes deployment with restricted permissions and resource limits | **Complete** |
-| Phase 5 | Module 4 — Runtime Protection | Falco runtime monitoring, suspicious-activity detection, alert logging | **Complete** |
-| Phase 6 | Module 5 — Automated Response | Deterministic isolate/replace/verify response, DRY-RUN, incident audit log | **Complete** |
-| Phase 7 | Module 6 — Cloud Integration (AWS archival layer) | S3 archival of security artifacts, least-privilege IAM, CloudWatch Logs mirroring, dry-run safe | **Complete** |
-| Phase 8 | Integration & Polish | End-to-end pipeline, documentation, final reports, presentation |
+Isolate compromised sandbox workloads, replace them, verify recovery, and record incidents.
 
-## 11. Current Status
+Complete
 
-**Phase 1 — Foundation (COMPLETE).** Established the clean project
-scaffolding, minimal Flask application, basic Dockerfile, dependency
-manifest, Git/Docker ignore files, and project planning documents.
+6
 
-**Phase 2 / Module 1 — Containerization (COMPLETE).** Packaged the
-Flask application into a clean, non-root Docker image tagged
-`secure-container-sandbox:v1`. Added automated tests. Established a
-Git checkpoint.
+Cloud Integration (AWS archival)
 
-**Phase 3 / Module 2 — Vulnerability Shield (COMPLETE).** Implemented the
-Trivy-based security gate and approved by the project architect:
+Archive security artifacts in S3 and mirror summaries to CloudWatch Logs using least-privilege IAM.
 
-- Scan Docker images using the official `aquasec/trivy` container image
-  (no Trivy installation on the Windows host).
-- Enforce a deterministic severity threshold of **HIGH** and **CRITICAL**.
-- Use Trivy's `--exit-code 1` flag for CI/CD-ready exit codes.
-- Generate machine-readable JSON reports saved to `security/reports/`.
-- Implement `security/gate.py` with testable gate logic.
-- Provide cross-platform wrapper scripts (`scripts/scan-image.sh`,
-  `scripts/scan-image.ps1`).
-- Add unit and integration tests for the gate logic.
-- Git checkpoint: `7e49649` "Complete Module 2 vulnerability shield".
+Complete
 
-**Phase 4 / Module 3 — Secure Sandbox (COMPLETE).** Implemented and
-validated against the live Docker Desktop Kubernetes cluster:
+7
 
-- `k8s/namespace.yaml` — dedicated `secure-container-sandbox` namespace
-  with Pod Security Standards (`enforce/audit/warn: restricted`).
-- `k8s/deployment.yaml` — hardened Deployment of
-  `secure-container-sandbox:v1` with `imagePullPolicy: IfNotPresent`
-  (uses the local Docker Desktop image store; no registry push):
-  - pod securityContext: `runAsNonRoot: true`, `runAsUser: 100`,
-    `runAsGroup: 101`, `seccompProfile: RuntimeDefault`
-  - container securityContext: `allowPrivilegeEscalation: false`,
-    `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`
-  - resource requests 100m/64Mi, limits 500m/256Mi
-  - readiness + liveness probes on `GET /health` (port 5000)
-  - writable `/tmp` provided by a 16Mi `emptyDir` (root FS read-only)
-  - no privileged mode, no hostNetwork/hostPID, no hostPath,
-    no Docker socket
-- `k8s/service.yaml` — LoadBalancer Service; Docker Desktop's bundled
-  cloud provider (desktop-cloud-provider-kind) maps the external IP to
-  the local host, so the app is reachable at `http://localhost:5000`.
-  Not exposed publicly.
-- `scripts/verify-sandbox.sh` — live-cluster verification (~24 checks)
-  of namespace, workload, service, health endpoint, security context,
-  resources, and probes.
+AI-Assisted Security Analysis
 
-**Validation results (all passed):**
+Analyze incidents and security findings and provide advisory explanations and recommendations without controlling enforcement.
 
-- Cluster `desktop-control-plane` Ready (Kubernetes v1.35.5).
-- Namespace Active with Pod Security `restricted` enforced.
-- Deployment `1/1` Available; pod `1/1 Running`.
-- Service LoadBalancer allocated (`172.18.0.5` → localhost).
-- `GET http://localhost:5000/` and `/health` respond correctly
-  (`{"status":"healthy"}`).
-- All security-context checks pass against the live Deployment spec
-  (non-root, no privilege escalation, ALL capabilities dropped,
-  read-only root FS, RuntimeDefault seccomp, not privileged, no
-  hostNetwork/hostPID).
-- All resource request/limit checks pass.
-- Both probes target `/health` on port 5000.
-- Process identity verified inside the running pod:
-  `uid=100(appuser) gid=101(appuser)` — genuinely non-root at runtime.
+Complete
 
-**Phase 5 / Module 4 — Runtime Protection (COMPLETE).** Implemented and
-validated against the live cluster:
+Architecture
 
-- **Falco DaemonSet** (official `falcosecurity/falco` Helm chart,
-  revision 3) in a dedicated `monitoring` namespace using the
-  **modern-eBPF** driver (CO-RE — no kernel modules; works with the
-  WSL2 5.15 kernel of Docker Desktop).
-- `monitoring/falco-values.yaml` — chart values: JSON output with
-  output/tags properties, debug priority, control-plane toleration.
-  (Falco chart 4.x nests engine config under the `falco:` key.)
-- `monitoring/falco-rules/sandbox-rules.yaml` — four custom rules scoped
-  to the sandbox image only: shell spawn (CRITICAL), sensitive-file
-  access (CRITICAL), package-manager execution (WARNING), unexpected
-  tooling (WARNING). `python/python3` deliberately excluded from the
-  tooling rule to avoid false positives on the app's own entrypoint.
-- `monitoring/detector.py` — deterministic detection layer: parses
-  Falco JSON events, classifies sandbox-rule alerts, appends a
-  JSON-lines audit trail to `monitoring/alerts/alert-log.jsonl`, and
-  returns CI-ready exit codes (0 clean / 1 CRITICAL / 2 WARNING / 3
-  usage) as the contract for Module 5. Detection only — never modifies
-  the workload; no AI involved.
-- `scripts/demo-runtime-detection.sh` — reproducible end-to-end demo:
-  streams Falco output, triggers real suspicious activity inside the
-  sandbox pod via `kubectl exec` (shell spawn; `/etc/shadow` read
-  attempt; legitimate health check that must not alert), runs the
-  detector, prints captured alerts.
-- `tests/test_detector.py` — 17 unit tests (synthetic Falco events):
-  parsing, classification, severity ordering, exit codes, pipeline.
-- `.gitignore` — generated alert artifacts excluded; fixed stale
-  `monitoring/rules/` entry.
+                    Secure Container Sandbox
+                             |
+                             v
+                    +------------------+
+                    | Flask Application|
+                    +------------------+
+                             |
+                             v
+                    Module 1: Docker
+                             |
+                             v
+                 Module 2: Trivy Security Gate
+                    HIGH / CRITICAL blocked
+                             |
+                             v
+                 Module 3: Kubernetes Sandbox
+                 restricted Pod Security
+                             |
+                             v
+                  Module 4: Falco Detection
+                             |
+                    suspicious event
+                             |
+                             v
+                 Module 5: Automated Response
+                  isolate -> replace -> verify
+                             |
+              +--------------+--------------+
+              |                             |
+              v                             v
+     Module 6: AWS Layer           Module 7: AI Layer
+       S3 + CloudWatch              advisory analysis
+       archival only                 read-only only
 
-**Least-privilege note:** Falco requires privileged host access to
-collect syscalls; it runs only in the `monitoring` namespace (labeled
-`pod-security.kubernetes.io/enforce=privileged`). The sandbox namespace
-keeps its `restricted` Pod Security enforcement; no Module 3 control
-was weakened, and no host resources are exposed to the sandbox.
+Enforcement boundary
 
-**Validation results (all passed):**
+Modules 1–5 form the security enforcement path.
 
-- Falco pod `2/2 Running`; startup log shows
-  `Opening 'syscall' source with modern BPF probe` and
-  `sandbox-rules.yaml: Ok`; `json_output: true` confirmed in the pod.
-- Full test suite: 34 tests OK (17 detector + 17 prior).
-- Live demo on the cluster: **7 CRITICAL alerts captured** from real
-  shell-spawn and `/etc/shadow`-read triggers; legitimate `GET /health`
-  produced no alert (no false positives observed).
+Trivy determines whether an image passes the vulnerability gate.
 
-**Phase 6 / Module 5 — Automated Response (COMPLETE).** Implemented and
-validated end-to-end on the live cluster:
+Kubernetes security controls enforce workload isolation.
 
-- `monitoring/response.py` — deterministic, scoped response handler
-  (fully separated from detection). Policy:
-  - CRITICAL/ERROR → isolate (scale Deployment to 0) + replace (scale to
-    1, fresh pods from the same gated image/spec) + verify (rollout,
-    `/health`, and all Module 3 security controls).
-  - WARNING → log/observe only (never destructive).
-  - Unknown rule → no action (an arbitrary severity label is insufficient).
-  - Out-of-scope workload → refused and recorded as skipped.
-  - Hard scoping: only `deployment/secure-container-sandbox` in namespace
-    `secure-container-sandbox` is ever touched.
-  - **DRY-RUN** (`--dry-run`) plans/records every step with zero cluster
-    changes.
-  - Incident audit log → `monitoring/incidents/incident-log.jsonl`
-    (timestamp, event, severity, workload, response action, step results,
-    replacement status, verification).
-- `scripts/demo-automated-response.sh` — reproducible live demo
-  (NORMAL → ATTACK → DETECTION → RESPONSE → RECOVERY → AUDIT → SECURITY).
-- `tests/test_response.py` — 15 automated tests (kubectl mocked): CRITICAL
-  response, WARNING non-destructive, unknown handling, workload scoping,
-  dry-run, replacement verification, failure handling.
-- `monitoring`/`detector.py` — additive: alert now carries `namespace`
-  and `pod` fields for response scoping (Module 4 contract/exit codes
-  unchanged).
-- `.gitignore` — generated incident log excluded.
+Falco and the detector identify runtime activity.
 
-**Validated live on the cluster (real replacement, not simulated):**
+The response handler applies deterministic response policies.
 
-- Dry-run: 2 CRITICAL alerts → `dry_run_planned`, exit 1, zero cluster
-  changes.
-- Live demo: CRITICAL shell event detected → isolate + replace executed →
-  new pod Running and `/health` healthy → incident recorded with
-  `result: response_complete` → `verify-sandbox.sh` ALL CHECKS PASSED.
-- Recovery confirmed by pod identity change
-  (`...-lkzq2` → new pod), Deployment restored to 1 replica.
-- Unrelated workloads untouched (coredns unchanged; only the sandbox
-  deployment exists in its namespace).
-- Namespace Pod Security still `restricted`.
-- Full test suite: 49 tests OK (Module 5 response 15 + Module 4 detector
-  17 + prior 17).
+AI analysis does not control deployment or response.
 
-All five enforcement modules are complete. AI-assisted analysis is
-implemented (Module 7) and remains advisory-only, outside the enforcement
-path. AWS/cloud integration is now completed as a pure archival layer
-(Module 6).
+AWS is an archival/observability layer and does not make security decisions.
 
+Planned Technologies
+
+Languages / Frameworks: Python, Flask, Bash, PowerShell
+
+Containerization: Docker
+
+Vulnerability Scanning: Trivy
+
+Orchestration: Kubernetes / Docker Desktop Kubernetes
+
+Runtime Security: Falco, modern BPF probe
+
+Security Policies: Kubernetes Pod Security Standards
+
+Cloud: AWS S3, AWS CloudWatch Logs, AWS IAM
+
+AI: Local Ollama provider with deterministic rule-based fallback
+
+Testing: Python unittest
+
+Version Control: Git / GitHub
+
+Repository Layout
+
+app/
+  app.py                     # Flask application
+
+ai/
+  analysis.py                # AI analysis orchestration
+  prompts.py                 # Controlled prompt construction
+  provider.py                # Provider abstraction
+  schemas.py                 # Analysis schemas / validation
+  providers/
+    local_ollama.py          # Optional local Ollama provider
+    local_rulebased.py       # Deterministic fallback provider
+
+k8s/
+  namespace.yaml             # Sandbox namespace + Pod Security
+  deployment.yaml            # Hardened sandbox Deployment
+  service.yaml               # Sandbox Service
+
+monitoring/
+  detector.py                # Deterministic runtime event detector
+  response.py                # Deterministic automated response
+  falco-values.yaml          # Falco configuration
+  falco-rules/
+    sandbox-rules.yaml       # Sandbox-specific runtime rules
+  aws/
+    .env.example             # AWS configuration template
+    iam-policy.json          # Least-privilege sync policy
+    README.md                # AWS integration documentation
+
+scripts/
+  analyze.ps1                # AI analysis entry point
+  analyze.sh
+  demo-automated-response.sh # Module 5 live demonstration
+  demo-runtime-detection.sh  # Module 4 live demonstration
+  scan-image.ps1             # Module 2 Windows wrapper
+  scan-image.sh              # Module 2 shell wrapper
+  sync-to-aws.ps1            # Module 6 PowerShell sync
+  sync-to-aws.sh             # Module 6 shell sync
+  verify-sandbox.sh          # Security verification
+
+security/
+  gate.py                    # Vulnerability security gate
+  reports/                   # Generated scan reports
+
+tests/
+  test_ai_analysis.py
+  test_app.py
+  test_detector.py
+  test_response.py
+  test_security_gate.py
+
+docs/
+  architecture/
+  reports/
+  ppt/
+
+Dockerfile
+PROJECT_PLAN.md
+README.md
+requirements.txt
+
+Generated logs, local secrets, vulnerability caches, and other generated
+artifacts are excluded through .gitignore.
+
+Module 1 — Containerization
+
+The Flask application is packaged as a reproducible Docker image.
+
+Key properties:
+
+Non-root container execution.
+
+Versioned image:
+secure-container-sandbox:v1
+
+Minimal application structure.
+
+Docker-based development and deployment foundation.
+
+Automated tests included.
+
+Module 2 — Vulnerability Shield
+
+The project uses Trivy to scan Docker images for known vulnerabilities.
+
+Security policy:
+
+HIGH vulnerabilities block the image.
+
+CRITICAL vulnerabilities block the image.
+
+LOW and MEDIUM vulnerabilities are below the configured deployment
+threshold.
+
+Trivy returns a CI/CD-friendly exit code.
+
+Machine-readable vulnerability reports are generated.
+
+The security decision is deterministic and does not depend on AI.
+
+Example:
+
+./scripts/scan-image.sh
+
+On Windows:
+
+.\scripts\scan-image.ps1
+
+The project security gate is implemented in:
+
+security/gate.py
+
+Module 3 — Secure Sandbox
+
+The application is deployed into a dedicated Kubernetes namespace:
+
+secure-container-sandbox
+
+The namespace uses Kubernetes Pod Security Standards with:
+
+enforce = restricted
+audit   = restricted
+warn    = restricted
+
+The sandbox Deployment uses hardened settings including:
+
+runAsNonRoot: true
+
+fixed non-root UID/GID
+
+seccompProfile: RuntimeDefault
+
+allowPrivilegeEscalation: false
+
+readOnlyRootFilesystem: true
+
+all Linux capabilities dropped
+
+CPU and memory requests/limits
+
+readiness and liveness probes
+
+writable /tmp through emptyDir
+
+no privileged mode
+
+no host networking
+
+no host PID
+
+no hostPath
+
+no Docker socket
+
+The sandbox is intentionally isolated from host resources.
+
+Module 4 — Runtime Protection
+
+Runtime monitoring is implemented using Falco.
+
+Custom sandbox rules detect suspicious activity such as:
+
+Shell/process spawning — CRITICAL
+
+Sensitive-file access — CRITICAL
+
+Package-manager execution — WARNING
+
+Unexpected tooling — WARNING
+
+The detector:
+
+monitoring/detector.py
+
+is deterministic and detection-only.
+
+It:
+
+Parses Falco JSON events.
+
+Checks whether the event belongs to the sandbox.
+
+Classifies the event.
+
+Writes alerts to the generated alert log.
+
+Returns defined exit codes.
+
+The detector does not modify workloads and does not use AI.
+
+Module 5 — Automated Response
+
+The response handler is implemented in:
+
+monitoring/response.py
+
+The response policy is deterministic and strictly scoped.
+
+CRITICAL / ERROR
+
+detect
+  |
+  v
+isolate
+  |
+  v
+replace
+  |
+  v
+verify
+
+The handler:
+
+Isolates the affected sandbox Deployment.
+
+Replaces the workload with a fresh pod using the same gated image/spec.
+
+Waits for recovery.
+
+Verifies rollout and application health.
+
+Verifies the Module 3 security controls.
+
+Records the incident.
+
+WARNING
+
+WARNING events are observed and logged only.
+
+They are never handled destructively.
+
+Unknown rules
+
+Unknown rules receive no automatic response.
+
+A severity label by itself is not sufficient to trigger a destructive action.
+
+Out-of-scope workloads
+
+Out-of-scope workloads are refused and recorded as skipped.
+
+Hard workload scoping
+
+Only:
+
+namespace:  secure-container-sandbox
+deployment: secure-container-sandbox
+
+may be modified by the automated response handler.
+
+Dry-run
+
+The response handler supports:
+
+--dry-run
+
+Dry-run plans and records response steps without changing the cluster.
+
+Incident audit
+
+Generated incidents are recorded in:
+
+monitoring/incidents/incident-log.jsonl
+
+The audit information includes the event, severity, workload, response action,
+step results, replacement status, and verification results.
+
+Module 6 — Cloud Integration (AWS Archival Layer)
+
+AWS is used as an archival and observability layer only.
+
+It does not build images, deploy workloads, make security decisions, or
+override the local enforcement pipeline.
+
+Amazon S3
+
+Security artifacts can be archived to an S3 bucket.
+
+The sync layer handles:
+
+incident artifacts
+
+AI analysis artifacts when present
+
+project reports
+
+server-side AES256 encryption
+
+dry-run support
+
+Amazon CloudWatch Logs
+
+A structured summary is mirrored to:
+
+/secure-container-sandbox/security
+
+The sync scripts create the required log group and stream when necessary and
+send valid CloudWatch Logs events.
+
+IAM
+
+The AWS sync user uses a least-privilege policy restricted to the required
+S3 and CloudWatch Logs operations.
+
+The project does not commit AWS credentials.
+
+Local AWS configuration belongs in:
+
+monitoring/aws/.env
+
+and is ignored by Git.
+
+A safe template is provided at:
+
+monitoring/aws/.env.example
+
+AWS CLI profile
+
+The PowerShell AWS sync script uses the dedicated profile:
+
+secure-container-sandbox
+
+The profile must exist in the local AWS CLI configuration before performing a
+real sync.
+
+Dry-run mode performs zero AWS calls.
+
+Module 7 — AI-Assisted Security Analysis
+
+The AI layer provides advisory security analysis.
+
+It is intentionally outside the enforcement path.
+
+Implemented components:
+
+ai/analysis.py
+ai/prompts.py
+ai/provider.py
+ai/schemas.py
+ai/providers/local_ollama.py
+ai/providers/local_rulebased.py
+scripts/analyze.ps1
+scripts/analyze.sh
+tests/test_ai_analysis.py
+
+Analysis capabilities
+
+The AI layer can:
+
+analyze security incidents
+
+summarize findings
+
+triage runtime alerts
+
+explain security events
+
+identify relevant security context
+
+provide remediation recommendations
+
+produce structured analysis records
+
+Provider abstraction
+
+The project supports:
+
+A local Ollama provider when available.
+
+A deterministic rule-based provider as a fallback.
+
+If the AI provider is unavailable or times out, the system falls back without
+breaking the enforcement pipeline.
+
+Security boundary
+
+The AI layer:
+
+does not invoke kubectl
+
+does not scale workloads
+
+does not delete workloads
+
+does not deploy workloads
+
+does not replace the vulnerability gate
+
+does not override automated response decisions
+
+does not become the source of truth for enforcement
+
+Deterministic security controls remain authoritative.
+
+Secret protection
+
+Sensitive prompt content is redacted before analysis.
+
+The analysis tests verify handling of:
+
+API keys
+
+passwords
+
+credentials embedded in URLs
+
+non-approved high-cardinality fields
+
+Validation and Testing
+
+The complete automated test suite currently contains:
+
+83 tests
+
+Run the full suite with:
+
+python -m unittest discover -s tests -v
+
+The completed validation covers:
+
+Flask application health and root endpoints
+
+vulnerability gate logic
+
+real Trivy integration
+
+Kubernetes/security-gate integration
+
+Falco detector parsing and classification
+
+runtime severity and exit-code behavior
+
+automated response behavior
+
+dry-run behavior
+
+workload scoping
+
+replacement verification
+
+AI provider fallback
+
+AI schema validation
+
+AI secret redaction
+
+AI non-authority boundaries
+
+AWS/CloudWatch logging argument validation
+
+Current full-suite result:
+
+Ran 83 tests
+OK
+
+Live Validation
+
+Module 4 and Module 5 were validated against the live Docker Desktop
+Kubernetes cluster.
+
+Runtime detection
+
+The live runtime demonstration generated real suspicious events, including
+shell spawning and sensitive-file access, while the legitimate application
+health check did not generate a false-positive security alert.
+
+Automated response
+
+The live response demonstration validated:
+
+NORMAL
+  ->
+ATTACK
+  ->
+DETECTION
+  ->
+RESPONSE
+  ->
+RECOVERY
+  ->
+AUDIT
+  ->
+SECURITY VERIFICATION
+
+The CRITICAL event caused the sandbox workload to be isolated and replaced.
+
+Recovery was confirmed by a new pod identity and a healthy application.
+
+The Deployment was restored to one replica.
+
+The sandbox namespace retained restricted Pod Security enforcement.
+
+Unrelated workloads were not modified.
+
+AWS Sync
+
+PowerShell:
+
+.\scripts\sync-to-aws.ps1
+
+Dry-run:
+
+.\scripts\sync-to-aws.ps1 -DryRun
+
+Shell:
+
+./scripts/sync-to-aws.sh
+
+Dry-run:
+
+./scripts/sync-to-aws.sh --dry-run
+
+The dry-run mode is intended for safe testing and produces no AWS resource
+changes.
+
+AI Analysis
+
+PowerShell:
+
+.\scripts\analyze.ps1
+
+Shell:
+
+./scripts/analyze.sh
+
+The AI analysis is advisory-only and does not alter the Kubernetes cluster.
+
+Quick Start — Development
+
+1. Create a virtual environment
+
+Windows PowerShell:
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+Linux/macOS:
+
+python -m venv .venv
+source .venv/bin/activate
+
+2. Install dependencies
+
+pip install -r requirements.txt
+
+3. Run the application
+
+python app/app.py
+
+Application:
+
+http://127.0.0.1:5000
+
+Security Design Principles
+
+The project follows these principles:
+
+Defense in depth — multiple independent security controls.
+
+Least privilege — workloads and cloud identities receive only required
+permissions.
+
+Deterministic enforcement — security decisions are made by explicit
+code and policy.
+
+Strict workload scoping — automated response can touch only the
+intended sandbox workload.
+
+Safe dry-run support — destructive operations can be planned without
+modifying the environment.
+
+Auditability — security activity and response decisions are recorded.
+
+AI advisory boundary — AI provides analysis and recommendations but
+never controls enforcement.
+
+Cloud separation — AWS provides archival/observability and does not
+become part of the enforcement decision path.
+
+Secret hygiene — credentials and local configuration are excluded from
+version control.
+
+Automated validation — security behavior is covered by repeatable
+tests.
+
+Git and Generated Files
+
+Generated and sensitive files are excluded from version control.
+
+Examples include:
+
+__pycache__/
+.env
+ai/.secrets/
+monitoring/aws/.env
+monitoring/aws/.secrets/
+monitoring/analysis/
+monitoring/incidents/incident-log.jsonl
+.trivy-cache/
+security/reports/
+
+The repository therefore keeps source code, policies, scripts, tests, and
+documentation separate from local credentials and generated runtime data.
+
+Project Status
+
+Area
+
+Status
+
+Module 1 — Containerization
+
+Complete
+
+Module 2 — Vulnerability Shield
+
+Complete
+
+Module 3 — Secure Sandbox
+
+Complete
+
+Module 4 — Runtime Protection
+
+Complete
+
+Module 5 — Automated Response
+
+Complete
+
+Module 6 — AWS Archival / Observability
+
+Complete
+
+Module 7 — AI-Assisted Analysis
+
+Complete
+
+Automated Tests
+
+83 tests — OK
+
+Live Runtime Validation
+
+Completed
+
+Live Automated Response Validation
+
+Completed
+
+AWS archival sync
+
+Validated
+
+AI advisory layer
+
+Implemented and tested
+
+Current phase: Integration & Polish — all seven modules are implemented,
+tested, and documented.
