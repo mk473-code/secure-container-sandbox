@@ -1,0 +1,476 @@
+﻿<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Secure Container Sandbox — A security-focused container sandbox with image gating, Kubernetes security controls, runtime detection, automated response, AWS archival and AI-assisted advisory analysis." />
+  <title>Secure Container Sandbox | Final Year Project</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <header class="navbar" id="navbar">
+    <div class="container nav-container">
+      <a href="#hero" class="logo">
+        <span class="logo-icon">&#128737;</span>
+        <span class="logo-text">Secure<span class="accent">Container</span>Sandbox</span>
+      </a>
+      <nav class="nav-links" id="nav-links">
+        <a href="#architecture">Architecture</a>
+        <a href="#modules">Modules</a>
+        <a href="#security">Security</a>
+        <a href="#response">Response</a>
+        <a href="#ai-analysis">AI Advisory</a>
+        <a href="#aws">AWS</a>
+        <a href="#testing">Testing</a>
+        <a href="#demo">Demo</a>
+      </nav>
+      <a href="https://github.com/mk473-code/secure-container-sandbox" target="_blank" rel="noopener" class="btn btn-outline nav-github">GitHub</a>
+      <button class="hamburger" id="hamburger" aria-label="Toggle menu" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <section class="hero" id="hero">
+    <div class="hero-grid-bg" aria-hidden="true"></div>
+    <div class="container hero-content">
+      <span class="badge">Final Year Engineering Project</span>
+      <h1>Secure Container <span class="accent">Sandbox</span></h1>
+      <p class="hero-sub">
+        A security-focused container sandbox that combines a hardened container
+        foundation, an image security gate, Kubernetes security controls, real-time
+        runtime detection with Falco, deterministic automated response, AWS archival
+        and CloudWatch observability, and AI-assisted <em>advisory-only</em> security analysis.
+      </p>
+      <div class="hero-actions">
+        <a href="https://github.com/mk473-code/secure-container-sandbox" target="_blank" rel="noopener" class="btn btn-primary">View on GitHub</a>
+        <a href="#demo" class="btn btn-secondary">Live Demo</a>
+      </div>
+      <div class="hero-stats">
+        <div class="stat"><span class="stat-num" data-count="7">0</span><span class="stat-label">Modules</span></div>
+        <div class="stat"><span class="stat-num" data-count="5">0</span><span class="stat-label">Detection Response Stages</span></div>
+        <div class="stat"><span class="stat-num" data-count="3">0</span><span class="stat-label">Pre-Runtime Security Layers</span></div>
+        <div class="stat"><span class="stat-num" data-count="100">0</span><span class="stat-label">% Deterministic Enforcement</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="overview">
+    <div class="container">
+      <h2 class="section-title">Project <span class="accent">Overview</span></h2>
+      <p class="section-sub">
+        Modern containerised workloads face threats across the entire lifecycle — from
+        vulnerable images to compromised runtime behaviour. Secure Container Sandbox
+        addresses this with a defence-in-depth pipeline: security is enforced before
+        deployment, monitored during execution, and reacted to automatically.
+      </p>
+      <div class="grid-3">
+        <div class="card reveal">
+          <div class="card-icon">&#128274;</div>
+          <h3>Defence in Depth</h3>
+          <p>Security controls are layered at image build, admission, runtime and archival stages, so a failure in one layer is covered by the next.</p>
+        </div>
+        <div class="card reveal">
+          <div class="card-icon">&#9881;</div>
+          <h3>Deterministic Enforcement</h3>
+          <p>All enforcement decisions are made by deterministic rules. Automated response actions are rule-based and reproducible — never delegated to AI.</p>
+        </div>
+        <div class="card reveal">
+          <div class="card-icon">&#129504;</div>
+          <h3>AI as an Advisor</h3>
+          <p>The AI-assisted analysis module is strictly advisory: it helps human operators understand and investigate events, but it never makes or overrides security decisions.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-alt" id="architecture">
+    <div class="container">
+      <h2 class="section-title">Architecture &amp; <span class="accent">Workflow</span></h2>
+      <p class="section-sub">
+        The system flows through three phases: <strong>Pre-Deployment</strong> (modules 1–2),
+        <strong>Runtime</strong> (modules 3–5), and <strong>Observability &amp; Analysis</strong> (modules 6–7).
+      </p>
+      <div class="workflow">
+        <div class="flow-stage reveal">
+          <h3 class="stage-title">Phase 1 — Pre-Deployment</h3>
+          <div class="flow-row">
+            <div class="flow-node">
+              <span class="flow-num">M1</span>
+              <h4>Secure Container Foundation</h4>
+              <p>Hardened, minimal sandboxed container environment.</p>
+            </div>
+            <div class="flow-arrow">&rarr;</div>
+            <div class="flow-node">
+              <span class="flow-num">M2</span>
+              <h4>Image / Security Gate</h4>
+              <p>Images are checked before they are allowed to run.</p>
+            </div>
+          </div>
+        </div>
+        <div class="flow-stage reveal">
+          <h3 class="stage-title">Phase 2 — Runtime</h3>
+          <div class="flow-row">
+            <div class="flow-node">
+              <span class="flow-num">M3</span>
+              <h4>Kubernetes Security Controls</h4>
+              <p>Pod-level policies, restrictions and admission controls.</p>
+            </div>
+            <div class="flow-arrow">&rarr;</div>
+            <div class="flow-node">
+              <span class="flow-num">M4</span>
+              <h4>Runtime Detection (Falco)</h4>
+              <p>Real-time detection of suspicious syscall and container behaviour.</p>
+            </div>
+            <div class="flow-arrow">&rarr;</div>
+            <div class="flow-node">
+              <span class="flow-num">M5</span>
+              <h4>Automated Response</h4>
+              <p>Deterministic, rule-based enforcement actions on detected threats.</p>
+            </div>
+          </div>
+        </div>
+        <div class="flow-stage reveal">
+          <h3 class="stage-title">Phase 3 — Observability &amp; Analysis</h3>
+          <div class="flow-row">
+            <div class="flow-node">
+              <span class="flow-num">M6</span>
+              <h4>AWS Archival &amp; CloudWatch</h4>
+              <p>Long-term archival of events and CloudWatch-based logging/observability.</p>
+            </div>
+            <div class="flow-arrow">&rarr;</div>
+            <div class="flow-node advisory-node">
+              <span class="flow-num">M7</span>
+              <h4>AI-Assisted Analysis <span class="tag-advisory">Advisory Only</span></h4>
+              <p>Supports human review and investigation. Does not make or override security decisions.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= MODULES ================= -->
+  <section class="section" id="modules">
+    <div class="container">
+      <h2 class="section-title">Project <span class="accent">Modules</span></h2>
+      <p class="section-sub">Seven integrated modules cover the full container security lifecycle.</p>
+      <div class="modules-grid">
+        <article class="module-card reveal">
+          <div class="module-header"><span class="module-num">01</span><h3>Secure Container Foundation</h3></div>
+          <p>Establishes a hardened container sandbox foundation — minimal attack surface, isolation and safe execution of workloads.</p>
+          <ul class="module-tags"><li>Hardening</li><li>Isolation</li><li>Minimal Image</li></ul>
+        </article>
+        <article class="module-card reveal">
+          <div class="module-header"><span class="module-num">02</span><h3>Image / Security Gate</h3></div>
+          <p>Acts as a gate before workloads run: images are validated against security requirements so untrusted images are blocked early.</p>
+          <ul class="module-tags"><li>Gatekeeping</li><li>Image Validation</li></ul>
+        </article>
+        <article class="module-card reveal">
+          <div class="module-header"><span class="module-num">03</span><h3>Kubernetes Security Controls</h3></div>
+          <p>Applies Kubernetes-native security controls to constrain workloads at the platform level.</p>
+          <ul class="module-tags"><li>Kubernetes</li><li>Policies</li><li>Admission</li></ul>
+        </article>
+        <article class="module-card reveal">
+          <div class="module-header"><span class="module-num">04</span><h3>Runtime Detection with Falco</h3></div>
+          <p>Uses Falco to monitor runtime behaviour and detect anomalous or suspicious activity such as unexpected process execution and syscall patterns.</p>
+          <ul class="module-tags"><li>Falco</li><li>Runtime Security</li><li>Detection</li></ul>
+        </article>
+        <article class="module-card reveal">
+          <div class="module-header"><span class="module-num">05</span><h3>Automated Response <span class="tag-enforcement">Deterministic</span></h3></div>
+          <p>Executes automated, deterministic enforcement in response to detected threats. Actions are triggered by fixed rules — fully reproducible and auditable.</p>
+          <ul class="module-tags"><li>Enforcement</li><li>Rule-Based</li><li>Auditability</li></ul>
+        </article>
+        <article class="module-card reveal">
+          <div class="module-header"><span class="module-num">06</span><h3>AWS Archival &amp; CloudWatch Logging <span class="tag-observability">Observability</span></h3></div>
+          <p>An archival and observability layer only: security events are archived to AWS and surfaced through CloudWatch logging for review and auditing.</p>
+          <ul class="module-tags"><li>AWS</li><li>CloudWatch</li><li>Archival</li></ul>
+        </article>
+        <article class="module-card reveal advisory-card">
+          <div class="module-header"><span class="module-num">07</span><h3>AI-Assisted Security Analysis <span class="tag-advisory">Advisory Only</span></h3></div>
+          <p>Assists security analysis by helping operators interpret events and investigate findings. It is advisory-only and must not make or override security decisions — all enforcement remains deterministic.</p>
+          <ul class="module-tags"><li>Analysis Support</li><li>Human-in-the-Loop</li><li>Non-Enforcing</li></ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SECURITY FEATURES ================= -->
+  <section class="section section-alt" id="security">
+    <div class="container">
+      <h2 class="section-title">Security <span class="accent">Features</span></h2>
+      <div class="grid-2">
+        <div class="feature reveal">
+          <span class="feature-icon">&#128230;</span>
+          <div><h3>Image Gatekeeping</h3><p>Only images passing the security gate are permitted to run in the sandbox.</p></div>
+        </div>
+        <div class="feature reveal">
+          <span class="feature-icon">&#9881;</span>
+          <div><h3>Kubernetes Hardening</h3><p>Security controls applied at the Kubernetes layer to restrict workload capabilities.</p></div>
+        </div>
+        <div class="feature reveal">
+          <span class="feature-icon">&#128225;</span>
+          <div><h3>Real-Time Runtime Detection</h3><p>Falco-powered monitoring of container and syscall behaviour as it happens.</p></div>
+        </div>
+        <div class="feature reveal">
+          <span class="feature-icon">&#128683;</span>
+          <div><h3>Deterministic Threat Response</h3><p>Detected threats trigger fixed, rule-based enforcement — no probabilistic decisions.</p></div>
+        </div>
+        <div class="feature reveal">
+          <span class="feature-icon">&#128451;</span>
+          <div><h3>Archival &amp; Audit Trail</h3><p>Security events are archived to AWS for long-term retention and forensic review.</p></div>
+        </div>
+        <div class="feature reveal">
+          <span class="feature-icon">&#128200;</span>
+          <div><h3>CloudWatch Observability</h3><p>Centralised logging and monitoring through AWS CloudWatch.</p></div>
+        </div>
+        <div class="feature reveal">
+          <span class="feature-icon">&#129489;&#8205;&#128187;</span>
+          <div><h3>Human-in-the-Loop AI</h3><p>AI analysis supports operators with insight only — final decisions stay with deterministic controls and humans.</p></div>
+        </div>
+        <div class="feature reveal">
+          <span class="feature-icon">&#129521;</span>
+          <div><h3>Layered Isolation</h3><p>Workloads run inside an isolated, hardened sandbox foundation reducing blast radius.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= AUTOMATED RESPONSE WORKFLOW ================= -->
+  <section class="section" id="response">
+    <div class="container">
+      <h2 class="section-title">Automated <span class="accent">Response Workflow</span></h2>
+      <p class="section-sub">
+        Detection to response is a deterministic pipeline: Falco raises an event, rules
+        are evaluated, and a fixed enforcement action is executed and logged.
+      </p>
+      <div class="timeline">
+        <div class="timeline-item reveal">
+          <div class="timeline-dot"></div>
+          <div class="timeline-content">
+            <span class="step-badge">Step 1</span>
+            <h3>Falco Detects Anomaly</h3>
+            <p>Falco monitors runtime behaviour and raises a detection event for suspicious activity (e.g., unexpected process or syscall behaviour).</p>
+          </div>
+        </div>
+        <div class="timeline-item reveal">
+          <div class="timeline-dot"></div>
+          <div class="timeline-content">
+            <span class="step-badge">Step 2</span>
+            <h3>Event Correlation</h3>
+            <p>The detection event is captured and correlated with the affected workload and context.</p>
+          </div>
+        </div>
+        <div class="timeline-item reveal">
+          <div class="timeline-dot"></div>
+          <div class="timeline-content">
+            <span class="step-badge">Step 3</span>
+            <h3>Deterministic Rule Evaluation</h3>
+            <p>Fixed response rules are evaluated against the event. The outcome is deterministic — the same event always yields the same action.</p>
+          </div>
+        </div>
+        <div class="timeline-item reveal">
+          <div class="timeline-dot"></div>
+          <div class="timeline-content">
+            <span class="step-badge">Step 4</span>
+            <h3>Automated Enforcement</h3>
+            <p>The matching enforcement action is executed automatically to contain the threat within the sandbox.</p>
+          </div>
+        </div>
+        <div class="timeline-item reveal">
+          <div class="timeline-dot"></div>
+          <div class="timeline-content">
+            <span class="step-badge">Step 5</span>
+            <h3>Archival &amp; Observability</h3>
+            <p>The event and the response taken are archived to AWS and logged to CloudWatch, creating a complete audit trail.</p>
+          </div>
+        </div>
+      </div>
+      <div class="note-banner">
+        &#9888; <strong>Design principle:</strong> Automated response (Module 5) is deterministic enforcement.
+        The AI module (Module 7) is advisory-only and never triggers or overrides response actions.
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= AI ADVISORY ================= -->
+  <section class="section section-alt" id="ai-analysis">
+    <div class="container">
+      <h2 class="section-title">AI-Assisted <span class="accent">Advisory Analysis</span></h2>
+      <p class="section-sub">
+        Module 7 applies AI to help security analysts make sense of detection data —
+        while keeping all security decisions deterministic and human-governed.
+      </p>
+      <div class="grid-2">
+        <div class="card reveal">
+          <div class="card-icon">&#9989;</div>
+          <h3>What the AI Does</h3>
+          <ul class="check-list">
+            <li>Summarises and explains detection events for analysts</li>
+            <li>Helps investigate patterns across archived security events</li>
+            <li>Assists in preparing human-readable incident context</li>
+            <li>Supports documentation and reporting workflows</li>
+          </ul>
+        </div>
+        <div class="card reveal boundary-card">
+          <div class="card-icon">&#9940;</div>
+          <h3>What the AI Does NOT Do</h3>
+          <ul class="cross-list">
+            <li>It does not make or override security decisions</li>
+            <li>It does not trigger automated response actions</li>
+            <li>It does not modify Kubernetes or sandbox policies</li>
+            <li>It does not enforce anything — enforcement is deterministic (Module 5)</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= AWS ARCHIVAL ================= -->
+  <section class="section" id="aws">
+    <div class="container">
+      <h2 class="section-title">AWS <span class="accent">Archival &amp; Observability</span></h2>
+      <p class="section-sub">
+        Module 6 is an archival and observability layer: it preserves security events for
+        audit and makes them visible through CloudWatch — it does not perform enforcement.
+      </p>
+      <div class="grid-3">
+        <div class="card reveal">
+          <div class="card-icon">&#128451;</div>
+          <h3>Event Archival</h3>
+          <p>Security detection and response events are archived in AWS for long-term retention, compliance and forensic investigation.</p>
+        </div>
+        <div class="card reveal">
+          <div class="card-icon">&#9729;</div>
+          <h3>CloudWatch Logging</h3>
+          <p>Logs are surfaced through AWS CloudWatch, giving a centralised, queryable view of sandbox activity.</p>
+        </div>
+        <div class="card reveal">
+          <div class="card-icon">&#128269;</div>
+          <h3>Audit &amp; Review</h3>
+          <p>Archived data supports post-incident review and provides the dataset used by the advisory AI analysis (Module 7).</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= TESTING / VALIDATION ================= -->
+  <section class="section section-alt" id="testing">
+    <div class="container">
+      <h2 class="section-title">Testing &amp; <span class="accent">Validation</span></h2>
+      <p class="section-sub">Each module was validated against its intended security objective.</p>
+      <div class="test-grid">
+        <div class="test-card reveal">
+          <h3>Foundation &amp; Gate Validation</h3>
+          <p>Verified sandbox isolation behaviour and confirmed that non-compliant images are blocked by the security gate before execution.</p>
+          <span class="test-status">Module 1–2</span>
+        </div>
+        <div class="test-card reveal">
+          <h3>Kubernetes Controls Testing</h3>
+          <p>Validated that Kubernetes security controls restrict workload behaviour as configured at the platform level.</p>
+          <span class="test-status">Module 3</span>
+        </div>
+        <div class="test-card reveal">
+          <h3>Detection Scenarios</h3>
+          <p>Executed controlled suspicious activities against running containers and confirmed Falco raised the expected detection events.</p>
+          <span class="test-status">Module 4</span>
+        </div>
+        <div class="test-card reveal">
+          <h3>Response Correctness</h3>
+          <p>Confirmed that detected events reliably trigger the correct deterministic enforcement action — with identical events yielding identical responses.</p>
+          <span class="test-status">Module 5</span>
+        </div>
+        <div class="test-card reveal">
+          <h3>Archival &amp; Logging Checks</h3>
+          <p>Verified events are archived to AWS and appear correctly in CloudWatch logs, forming a complete audit trail.</p>
+          <span class="test-status">Module 6</span>
+        </div>
+        <div class="test-card reveal">
+          <h3>Advisory Boundary Testing</h3>
+          <p>Verified the AI analysis output is advisory-only: it produces insight for humans and never issues or overrides enforcement decisions.</p>
+          <span class="test-status">Module 7</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= DEMO ================= -->
+  <section class="section" id="demo">
+    <div class="container">
+      <h2 class="section-title">Interactive <span class="accent">Demo</span></h2>
+      <p class="section-sub">
+        A simulated walk-through of the detection &rarr; response pipeline. Click a scenario to see how the
+        deterministic pipeline reacts. <em>(Simulation for presentation purposes — no live infrastructure is contacted.)</em>
+      </p>
+      <div class="demo-panel reveal">
+        <div class="demo-controls">
+          <button class="btn btn-secondary demo-btn" data-scenario="reverse-shell">Simulate: Reverse Shell Attempt</button>
+          <button class="btn btn-secondary demo-btn" data-scenario="sensitive-read">Simulate: Sensitive File Read</button>
+          <button class="btn btn-secondary demo-btn" data-scenario="normal">Simulate: Normal Workload</button>
+          <button class="btn btn-outline" id="demo-clear">Clear Console</button>
+        </div>
+        <div class="demo-console" id="demo-console" aria-live="polite">
+          <div class="console-line console-muted">$ Secure Container Sandbox — demo console ready. Run a scenario above.</div>
+        </div>
+        <div class="demo-verdict" id="demo-verdict"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= CTA ================= -->
+  <section class="section cta-section">
+    <div class="container cta-inner reveal">
+      <h2>Explore the Source Code</h2>
+      <p>The complete implementation of all seven modules is available in the project repository.</p>
+      <a href="https://github.com/mk473-code/secure-container-sandbox" target="_blank" rel="noopener" class="btn btn-primary btn-lg">Open GitHub Repository</a>
+    </div>
+  </section>
+
+  <!-- ================= FOOTER ================= -->
+  <footer class="footer">
+    <div class="container footer-grid">
+      <div class="footer-col">
+        <a href="#hero" class="logo">
+          <span class="logo-icon">&#128737;</span>
+          <span class="logo-text">Secure<span class="accent">Container</span>Sandbox</span>
+        </a>
+        <p>A security-focused container sandbox delivering layered protection from image gate to runtime response — with advisory-only AI analysis.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Sections</h4>
+        <ul class="footer-links">
+          <li><a href="#architecture">Architecture</a></li>
+          <li><a href="#modules">Modules</a></li>
+          <li><a href="#security">Security Features</a></li>
+          <li><a href="#response">Automated Response</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>More</h4>
+        <ul class="footer-links">
+          <li><a href="#ai-analysis">AI Advisory</a></li>
+          <li><a href="#aws">AWS Archival</a></li>
+          <li><a href="#testing">Testing &amp; Validation</a></li>
+          <li><a href="#demo">Demo</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Project</h4>
+        <ul class="footer-links">
+          <li><a href="https://github.com/mk473-code/secure-container-sandbox" target="_blank" rel="noopener">GitHub Repository &#8599;</a></li>
+        </ul>
+        <div class="footer-badges">
+          <span class="mini-badge">Deterministic Enforcement</span>
+          <span class="mini-badge">Advisory-Only AI</span>
+          <span class="mini-badge">Observability Layer</span>
+        </div>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>&copy; <span id="year"></span> Secure Container Sandbox — Final Year Engineering Project. Built with HTML, CSS &amp; vanilla JavaScript.</p>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
