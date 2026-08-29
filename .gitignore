@@ -61,6 +61,10 @@ monitoring/alerts/falco-stream.log
 # Module 5: automated response generated artifacts
 monitoring/incidents/incident-log.jsonl
 
+# AI analysis: generated artifacts and local secrets
+monitoring/analysis/
+ai/.secrets/
+
 # Trivy vulnerability scan cache (downloaded DB, temp)
 .trivy-cache/
 
