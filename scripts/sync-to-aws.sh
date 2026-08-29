@@ -113,6 +113,9 @@ summary=$(jq -nc \
 if [ "$DRY" = "1" ]; then
     echo "[aws] (dry-run) would mirror summary to logs:$LOG_GROUP"
 else
+    # Create the log group if missing (PutLogEvents never auto-creates groups).
+    # ResourceAlreadyExistsException means it already exists - fine, ignore.
+    aws logs create-log-group --log-group-name "$LOG_GROUP" --region "$REGION" 2>/dev/null || true
     # Create stream name and push the summary line.
     stream_name="sync-$(date -u +%Y%m%d)"
     aws logs put-log-events \

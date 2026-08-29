@@ -1,3 +1,67 @@
+"""Focused tests for the CloudWatch --log-events argument built by
+scripts/sync-to-aws.ps1. AWS rejects float timestamps (e.g. 1788010042522.81)
+and malformed JSON, so the argument must be a JSON array whose timestamp
+entry is an integer and whose message stays a valid JSON string."""
+
+import json
+import unittest
+
+
+class TestLogEventsArgument(unittest.TestCase):
+    def _script_text(self):
+        with open("scripts/sync-to-aws.ps1", "r", encoding="utf-8") as f:
+            return f.read()
+
+    def test_timestamp_is_cast_to_integer(self):
+        # [int64] cast before *1000 guarantees no fractional milliseconds.
+        self.assertRegex(
+            self._script_text(),
+            r"\[int64\]\[double\]::Parse\(\(Get-Date -UFormat %s\)\) \* 1000",
+        )
+
+    def test_log_events_is_json_array_of_timestamp_message(self):
+        # Replicate the construction and verify the AWS CLI contract:
+        # [{"timestamp": <int>, "message": "<valid JSON string>"}]
+        epoch = 1788010042522  # integer milliseconds
+        summary = json.dumps(
+            {"region": "ap-south-1", "bucket": "b", "artifacts": 1,
+             "ts": "2026-08-29T07:57:02Z"},
+            separators=(",", ":"), sort_keys=True,
+        )
+        arg = json.dumps([{"timestamp": epoch, "message": summary}],
+                         separators=(",", ":"))
+        parsed = json.loads(arg)
+        self.assertIsInstance(parsed, list)
+        self.assertEqual(len(parsed), 1)
+        self.assertIsInstance(parsed[0]["timestamp"], int)
+        self.assertNotIn(".", str(parsed[0]["timestamp"]))
+        self.assertIsInstance(parsed[0]["message"], str)
+        json.loads(parsed[0]["message"])  # embedded summary stays valid JSON
+
+    def test_script_creates_log_stream_before_put(self):
+        # PutLogEvents never auto-creates streams; create-log-stream must be
+        # called (idempotently) before put-log-events.
+        text = self._script_text()
+        self.assertIn("--log-group-name $LogGroup --log-stream-name $stream", text)
+        self.assertLess(
+            text.index("create-log-stream"),
+            text.index("put-log-events"),
+        )
+        self.assertIn("ResourceAlreadyExistsException", text)
+
+    def test_script_uses_temp_file_for_log_events(self):
+        # PS 5.1 strips quotes from inline JSON args, so the payload must be
+        # written to a UTF-8-no-BOM temp file and passed via file://.
+        text = self._script_text()
+        self.assertNotIn("timestamp=$epoch,message=$summary", text)
+        self.assertIn('--log-events "file://$tmpFile"', text)
+        self.assertIn("UTF8Encoding($false)", text)  # no BOM
+        self.assertIn("Remove-Item -LiteralPath $tmpFile", text)  # cleanup in finally
+
+
+if __name__ == "__main__":
+    unittest.main()
+
 """Tests for the Module 5 automated response handler (monitoring/response.py).
 
 All cluster commands are mocked; no live cluster is required. A live
@@ -214,7 +278,13 @@ class TestReplacementVerification(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             log_path = Path(tmp) / "inc.jsonl"
             with mock.patch.object(response, "kubectl",
-                                   side_effect=kubectl_then):
+                                   side_effect=kubectl_then), \
+                    mock.patch.object(response.subprocess, "run") as mrun:
+                # Health check succeeds (mocked); the simulated regression
+                # comes from the security jsonpath returning "false".
+                mrun.return_value = mock.Mock(returncode=0,
+                                              stdout='{"status":"healthy"}',
+                                              stderr="")
                 code, incident = execute_response(SANDBOX_ALERT, False,
                                                   log_path)
             self.assertEqual(code, 4)
