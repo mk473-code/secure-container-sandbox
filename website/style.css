@@ -298,3 +298,159 @@ a { color: var(--accent); text-decoration: none; }
   .footer-grid { grid-template-columns: 1fr; gap: 1.8rem; }
   .demo-controls .btn { flex: 1 1 100%; }
 }
+
+/* ---------------- Live Read-only API integration ---------------- */
+/* Nav connection indicator */
+.nav-conn {
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  font-size: 0.8rem; font-family: var(--mono); color: var(--muted);
+  white-space: nowrap; padding: 0.2rem 0.4rem;
+  border: 1px solid var(--border); border-radius: 999px;
+}
+.conn-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.conn-dot.ok { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.conn-dot.off { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+.conn-dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.conn-text.off { color: var(--danger); }
+.conn-text.warn { color: var(--warn); }
+
+/* Live status panel */
+.status-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.status-head .section-title { margin-bottom: 0.2rem; }
+#btn-refresh .btn { }
+#btn-refresh:disabled { opacity: 0.55; cursor: wait; transform: none; }
+.status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin: 1.4rem 0 0.4rem; }
+.status-row {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.4rem;
+}
+.status-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.status-value { display: flex; align-items: center; gap: 0.55rem; font-weight: 700; font-size: 1rem; }
+.status-value .status-pill { font-weight: 600; font-size: 0.78rem; }
+.status-note { margin-top: 1rem; }
+
+/* Status pills (shared) */
+.status-pill {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  font-size: 0.72rem; font-weight: 600; font-family: var(--mono);
+  padding: 0.22rem 0.7rem; border-radius: 999px; line-height: 1.4;
+}
+.pill-ok { color: var(--accent); border: 1px solid var(--accent); background: var(--accent-dim); }
+.pill-off { color: var(--danger); border: 1px solid var(--danger); background: rgba(255,92,122,0.1); }
+.pill-warn { color: var(--warn); border: 1px solid var(--warn); background: rgba(251,191,36,0.1); }
+.pill-neutral { color: var(--text); border: 1px solid var(--border); background: transparent; }
+.pill-muted { color: var(--muted); border: 1px solid var(--border); background: transparent; }
+
+/* Module cards status badge */
+.module-status { margin-top: 0.9rem; display: block; }
+
+/* Live feed panels (detections / incidents) */
+.live-panel {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 1.4rem; margin-top: 1.4rem;
+}
+.empty-state { color: var(--muted); font-family: var(--mono); font-size: 0.9rem; margin: 0.4rem 0; }
+.live-list { display: flex; flex-direction: column; gap: 0.8rem; }
+.live-item {
+  border: 1px solid var(--border); border-left: 3px solid var(--border);
+  border-radius: 8px; padding: 0.7rem 0.9rem; background: #0b1220;
+}
+.live-item.sev-CRITICAL, .live-item.sev-ERROR { border-left-color: var(--danger); }
+.live-item.sev-WARNING { border-left-color: var(--warn); }
+.live-item.sev-ok { border-left-color: var(--accent); }
+.live-item-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.3rem; }
+.live-time { color: var(--muted); font-family: var(--mono); font-size: 0.75rem; }
+.live-sev { font-family: var(--mono); font-size: 0.7rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px; }
+.sev-badge { color: var(--danger); border: 1px solid var(--danger); }
+.live-rule { font-weight: 700; font-size: 0.9rem; }
+.live-meta { color: var(--muted); font-family: var(--mono); font-size: 0.78rem; word-break: break-word; }
+.live-item p { margin-top: 0.25rem; font-size: 0.85rem; color: var(--text); word-break: break-word; }
+
+/* AWS live status line */
+.aws-live-status { margin: 1rem 0 0.2rem; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+
+/* Live feed headers (detections / incidents) */
+.live-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.9rem; }
+.live-state { display: inline-flex; align-items: center; }
+.live-state .status-pill { font-weight: 600; }
+
+/* ---------------- Image Security Scan Panel ---------------- */
+.scan-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.8rem;
+  max-width: 640px;
+}
+.scan-controls {
+  display: flex;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+.scan-input {
+  flex: 1 1 280px;
+  padding: 0.7rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  outline: none;
+  transition: border-color 0.2s;
+}
+.scan-input:focus {
+  border-color: var(--accent);
+}
+.scan-input::placeholder {
+  color: var(--muted);
+}
+.scan-state {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  min-height: 1.4em;
+  margin-bottom: 0.5rem;
+}
+.scan-result {
+  min-height: 1em;
+}
+.scan-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: 0.95rem;
+  padding: 0.4rem 1rem;
+  border-radius: 999px;
+}
+.scan-badge.pass {
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  background: var(--accent-dim);
+}
+.scan-badge.block {
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  background: rgba(255,92,122,0.1);
+}
+.scan-badge.error {
+  color: var(--warn);
+  border: 1px solid var(--warn);
+  background: rgba(251,191,36,0.1);
+}
+.scan-badge.scanning {
+  color: var(--accent2);
+  border: 1px solid var(--accent2);
+  background: rgba(56,189,248,0.1);
+}
+.scan-details {
+  margin-top: 0.8rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.scan-details div {
+  padding: 0.15rem 0;
+}

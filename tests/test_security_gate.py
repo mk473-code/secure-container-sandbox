@@ -16,6 +16,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch, MagicMock
 
 from security.gate import (
     DEFAULT_IMAGE,
@@ -25,6 +26,9 @@ from security.gate import (
     run_trivy_scan,
     save_report,
 )
+
+import app.api as api_module
+import app.app as app_module
 
 
 class SecurityGateLogicTestCase(unittest.TestCase):
@@ -254,6 +258,156 @@ class SecurityGateIntegrationTestCase(unittest.TestCase):
         ]}]}
         self.assertFalse(evaluate_report(blocked_report)["pass"])
 
+
+class SecurityScanAPITestCase(unittest.TestCase):
+    """Focused unit tests for POST /api/security/scan using mocks.
+
+    These tests do not require Docker or Trivy. They mock run_trivy_scan
+    and evaluate_report to exercise the API endpoint logic directly.
+    """
+
+    def setUp(self):
+        self.app = app_module.app.test_client()
+        self.app.testing = True
+        # Phase 7: mutating endpoints require a bearer token; configure the
+        # admin token and authenticate the POST helper.
+        self._token = patch.dict(os.environ,
+                                 {"SCS_ADMIN_TOKEN": "test-admin-token"})
+        self._token.start()
+        api_module._reset_rate_limits()
+
+    def tearDown(self):
+        api_module._reset_rate_limits()
+        self._token.stop()
+
+    def _post(self, path, **kw):
+        """POST /api/security/scan with the valid admin bearer token."""
+        headers = dict(kw.pop("headers", {}))
+        headers["Authorization"] = "Bearer test-admin-token"
+        return self.app.post(path, headers=headers, **kw)
+
+    @patch("app.api.run_trivy_scan")
+    @patch("app.api.evaluate_report")
+    def test_valid_image_pass(self, mock_evaluate, mock_scan):
+        """Valid image with no HIGH/CRITICAL vulns returns PASS."""
+        mock_scan.return_value = (0, '{"Results": []}', "")
+        mock_evaluate.return_value = {
+            "pass": True, "total_vulns": 0, "all_vulns_count": 0,
+            "by_severity": {}, "details": [],
+        }
+        resp = self._post("/api/security/scan",
+                             json={"image": "secure-container-sandbox:v1"})
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["result"], "PASS")
+        self.assertEqual(data["total_vulns"], 0)
+
+    @patch("app.api.run_trivy_scan")
+    @patch("app.api.evaluate_report")
+    def test_valid_image_block(self, mock_evaluate, mock_scan):
+        """Valid image with HIGH/CRITICAL vulns returns BLOCK."""
+        mock_scan.return_value = (1, '{"Results": [{"Vulnerabilities": ['
+                                     '{"VulnerabilityID": "CVE-2023-HIGH-001",'
+                                     ' "Severity": "HIGH"}]}]}', "")
+        mock_evaluate.return_value = {
+            "pass": False, "total_vulns": 1, "all_vulns_count": 1,
+            "by_severity": {"HIGH": 1}, "details": [],
+        }
+        resp = self._post("/api/security/scan",
+                             json={"image": "secure-container-sandbox:v1"})
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["result"], "BLOCK")
+        self.assertEqual(data["total_vulns"], 1)
+
+    def test_missing_image_400(self):
+        """Missing image field returns 400."""
+        resp = self._post("/api/security/scan", json={})
+        self.assertEqual(resp.status_code, 400)
+        data = resp.get_json()
+        self.assertFalse(data["ok"])
+        self.assertIn("image", data["error"].lower())
+
+    def test_invalid_image_400(self):
+        """Invalid image reference returns 400."""
+        resp = self._post("/api/security/scan",
+                             json={"image": "invalid; rm -rf /"})
+        self.assertEqual(resp.status_code, 400)
+        data = resp.get_json()
+        self.assertFalse(data["ok"])
+
+    def test_shell_metacharacters_400(self):
+        """Shell metacharacters in image reference return 400."""
+        for bad in ["foo$(whoami)", "foo`id`", "foo|cat", "foo&",
+                     "foo\nrm", "foo\"drop", "foo'drop"]:
+            resp = self._post("/api/security/scan", json={"image": bad})
+            self.assertEqual(resp.status_code, 400,
+                             f"Expected 400 for {bad!r}")
+
+    @patch("app.api.run_trivy_scan")
+    def test_docker_missing_503(self, mock_scan):
+        """FileNotFoundError from run_trivy_scan returns 503."""
+        mock_scan.side_effect = FileNotFoundError("docker not found")
+        resp = self._post("/api/security/scan",
+                             json={"image": "secure-container-sandbox:v1"})
+        self.assertEqual(resp.status_code, 503)
+        data = resp.get_json()
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["error"], "dependency_unavailable")
+
+    @patch("app.api.run_trivy_scan")
+    def test_timeout_504(self, mock_scan):
+        """subprocess.TimeoutExpired returns 504."""
+        mock_scan.side_effect = subprocess.TimeoutExpired(
+            cmd=["docker"], timeout=300)
+        resp = self._post("/api/security/scan",
+                             json={"image": "secure-container-sandbox:v1"})
+        self.assertEqual(resp.status_code, 504)
+        data = resp.get_json()
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["error"], "scan_timeout")
+
+    @patch("app.api.run_trivy_scan")
+    def test_scan_failure_502(self, mock_scan):
+        """Non-success exit code with no JSON output returns 502."""
+        mock_scan.return_value = (2, "", "some error")
+        resp = self._post("/api/security/scan",
+                             json={"image": "secure-container-sandbox:v1"})
+        self.assertEqual(resp.status_code, 502)
+        data = resp.get_json()
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["error"], "scan_failed")
+
+    @patch("app.api.run_trivy_scan")
+    def test_malformed_result_502(self, mock_scan):
+        """Malformed JSON output returns 502."""
+        mock_scan.return_value = (0, "not valid json {{{", "")
+        resp = self._post("/api/security/scan",
+                             json={"image": "secure-container-sandbox:v1"})
+        self.assertEqual(resp.status_code, 502)
+        data = resp.get_json()
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["error"], "malformed_scan_result")
+
+    @patch("app.api.run_trivy_scan")
+    @patch("app.api.evaluate_report")
+    def test_no_secret_leakage(self, mock_evaluate, mock_scan):
+        """Response must not contain secrets, env vars, or kubeconfig paths."""
+        mock_scan.return_value = (0, '{"Results": []}', "")
+        mock_evaluate.return_value = {
+            "pass": True, "total_vulns": 0, "all_vulns_count": 0,
+            "by_severity": {}, "details": [],
+        }
+        resp = self._post("/api/security/scan",
+                             json={"image": "secure-container-sandbox:v1"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        for secret in ["AWS", "KUBECONFIG", "SECRET", "CREDENTIAL",
+                        ".env", "password", "token", "api_key"]:
+            self.assertNotIn(secret, body,
+                             f"Secret leakage detected: {secret}")
 
 
 if __name__ == "__main__":

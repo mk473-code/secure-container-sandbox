@@ -1,4 +1,4 @@
-﻿<html lang="en">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -18,12 +18,18 @@
         <a href="#architecture">Architecture</a>
         <a href="#modules">Modules</a>
         <a href="#security">Security</a>
-        <a href="#response">Response</a>
+                <a href="#response">Response</a>
+        <a href="#detections">Detections</a>
+        <a href="#incidents">Incidents</a>
         <a href="#ai-analysis">AI Advisory</a>
         <a href="#aws">AWS</a>
         <a href="#testing">Testing</a>
         <a href="#demo">Demo</a>
       </nav>
+<div class="nav-conn" id="conn-indicator" role="status" title="Backend API connection status">
+        <span class="conn-dot" id="conn-dot"></span>
+        <span class="conn-text" id="conn-text">Backend Unavailable</span>
+      </div>
       <a href="https://github.com/mk473-code/secure-container-sandbox" target="_blank" rel="noopener" class="btn btn-outline nav-github">GitHub</a>
       <button class="hamburger" id="hamburger" aria-label="Toggle menu" aria-expanded="false">
         <span></span><span></span><span></span>
@@ -55,6 +61,21 @@
     </div>
   </section>
 
+<!-- ================= LIVE SYSTEM STATUS (read-only API) ================= -->
+  <section class="section section-alt" id="live-status">
+    <div class="container">
+      <div class="status-head">
+                <h2 class="section-title">Live <span class="accent">System Status</span></h2>
+        <button class="btn btn-outline" id="btn-refresh" type="button">Refresh Status</button>
+      </div>
+      <p class="section-sub" id="status-hint">Loading live status from the read-only API&#8230;</p>
+      <div class="status-grid" id="status-grid" aria-live="polite"></div>
+      <div class="note-banner status-note">
+        &#128225; This panel is driven by the read-only backend API. It never claims a component is
+        online/healthy unless the API confirms it. No write or response actions are performed.
+      </div>
+    </div>
+    </section>
   <section class="section" id="overview">
     <div class="container">
       <h2 class="section-title">Project <span class="accent">Overview</span></h2>
@@ -160,36 +181,43 @@
           <div class="module-header"><span class="module-num">01</span><h3>Secure Container Foundation</h3></div>
           <p>Establishes a hardened container sandbox foundation — minimal attack surface, isolation and safe execution of workloads.</p>
           <ul class="module-tags"><li>Hardening</li><li>Isolation</li><li>Minimal Image</li></ul>
+          <span class="module-status" data-module="1"><span class="status-pill">checking&#8230;</span></span>
         </article>
         <article class="module-card reveal">
           <div class="module-header"><span class="module-num">02</span><h3>Image / Security Gate</h3></div>
           <p>Acts as a gate before workloads run: images are validated against security requirements so untrusted images are blocked early.</p>
           <ul class="module-tags"><li>Gatekeeping</li><li>Image Validation</li></ul>
+          <span class="module-status" data-module="2"><span class="status-pill">checking&#8230;</span></span>
         </article>
         <article class="module-card reveal">
           <div class="module-header"><span class="module-num">03</span><h3>Kubernetes Security Controls</h3></div>
           <p>Applies Kubernetes-native security controls to constrain workloads at the platform level.</p>
           <ul class="module-tags"><li>Kubernetes</li><li>Policies</li><li>Admission</li></ul>
+          <span class="module-status" data-module="3"><span class="status-pill">checking&#8230;</span></span>
         </article>
         <article class="module-card reveal">
           <div class="module-header"><span class="module-num">04</span><h3>Runtime Detection with Falco</h3></div>
           <p>Uses Falco to monitor runtime behaviour and detect anomalous or suspicious activity such as unexpected process execution and syscall patterns.</p>
           <ul class="module-tags"><li>Falco</li><li>Runtime Security</li><li>Detection</li></ul>
+          <span class="module-status" data-module="4"><span class="status-pill">checking&#8230;</span></span>
         </article>
         <article class="module-card reveal">
           <div class="module-header"><span class="module-num">05</span><h3>Automated Response <span class="tag-enforcement">Deterministic</span></h3></div>
           <p>Executes automated, deterministic enforcement in response to detected threats. Actions are triggered by fixed rules — fully reproducible and auditable.</p>
           <ul class="module-tags"><li>Enforcement</li><li>Rule-Based</li><li>Auditability</li></ul>
+          <span class="module-status" data-module="5"><span class="status-pill">checking&#8230;</span></span>
         </article>
         <article class="module-card reveal">
           <div class="module-header"><span class="module-num">06</span><h3>AWS Archival &amp; CloudWatch Logging <span class="tag-observability">Observability</span></h3></div>
           <p>An archival and observability layer only: security events are archived to AWS and surfaced through CloudWatch logging for review and auditing.</p>
           <ul class="module-tags"><li>AWS</li><li>CloudWatch</li><li>Archival</li></ul>
+          <span class="module-status" data-module="6"><span class="status-pill">checking&#8230;</span></span>
         </article>
         <article class="module-card reveal advisory-card">
           <div class="module-header"><span class="module-num">07</span><h3>AI-Assisted Security Analysis <span class="tag-advisory">Advisory Only</span></h3></div>
           <p>Assists security analysis by helping operators interpret events and investigate findings. It is advisory-only and must not make or override security decisions — all enforcement remains deterministic.</p>
           <ul class="module-tags"><li>Analysis Support</li><li>Human-in-the-Loop</li><li>Non-Enforcing</li></ul>
+          <span class="module-status" data-module="7"><span class="status-pill">checking&#8230;</span></span>
         </article>
       </div>
     </div>
@@ -291,6 +319,84 @@
         The AI module (Module 7) is advisory-only and never triggers or overrides response actions.
       </div>
     </div>
+    </section>
+
+  <!-- ================= RUNTIME DETECTIONS (read-only API) ================= -->
+  <section class="section" id="detections">
+    <div class="container">
+      <h2 class="section-title">Runtime <span class="accent">Detections</span></h2>
+      <p class="section-sub">
+        Real-time runtime detection events from Falco (Module 4) as surfaced by the
+        backend API. This section is read-only — it displays logged detection events
+        and never triggers detection or response.
+      </p>
+      <div class="live-panel">
+        <div class="live-head">
+          <span class="live-state" id="detection-state">Loading…</span>
+        </div>
+        <div class="live-list" id="detection-list"></div>
+        <div class="empty-state" id="detection-empty" style="display:none;">No detection events available.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= INCIDENT AUDIT (read-only API) ================= -->
+  <section class="section section-alt" id="incidents">
+    <div class="container">
+      <h2 class="section-title">Incident <span class="accent">Audit</span></h2>
+      <p class="section-sub">
+        Read-only audit records produced by Module 5 (deterministic response). This
+        section displays logged outcomes only — it never triggers a response action.
+      </p>
+      <div class="live-panel">
+        <div class="live-head">
+          <span class="live-state" id="incident-state">Loading…</span>
+        </div>
+        <div class="live-list" id="incident-list"></div>
+        <div class="empty-state" id="incident-empty" style="display:none;">No incidents recorded.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SECURITY SCAN (read-only API) ================= -->
+  <section class="section" id="security-scan">
+    <div class="container">
+      <h2 class="section-title">Image <span class="accent">Security Scan</span></h2>
+      <p class="section-sub">
+        Latest Trivy vulnerability report for the sandbox image (Module 2). This
+        section is read-only — it displays the existing scan report and never
+        triggers a new scan.
+      </p>
+      <div class="live-panel">
+        <div class="live-head">
+          <span class="live-state" id="security-scan-state">Loading…</span>
+        </div>
+        <div class="live-list" id="security-scan-list"></div>
+        <div class="empty-state" id="security-scan-empty" style="display:none;">No scan report available.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= IMAGE SECURITY SCAN (live API) ================= -->
+  <section class="section" id="image-scan">
+    <div class="container">
+      <h2 class="section-title">Image <span class="accent">Security Scan</span></h2>
+      <p class="section-sub">
+        Trigger a live Trivy vulnerability scan on a container image (Module 2).
+        Enter a validated image reference and scan. The gate returns PASS or BLOCK
+        based on the HIGH/CRITICAL severity policy.
+      </p>
+      <div class="scan-panel reveal">
+        <div class="scan-controls">
+          <input type="text" id="scan-image-input" class="scan-input"
+                 placeholder="secure-container-sandbox:v1"
+                 aria-label="Docker image reference to scan" />
+          <button class="btn btn-primary" id="scan-btn" type="button">Scan</button>
+        </div>
+        <div class="scan-state" id="scan-state" aria-live="polite"></div>
+        <div class="scan-result" id="scan-result"></div>
+      </div>
+    </div>
   </section>
 
   <!-- ================= AI ADVISORY ================= -->
@@ -323,6 +429,20 @@
           </ul>
         </div>
       </div>
+      <div class="live-panel" style="margin-top:1.4rem;">
+        <div class="live-head">
+          <span class="live-state" id="ai-analysis-state">Loading…</span>
+        </div>
+        <div class="live-list" id="ai-analysis-list"></div>
+        <div class="empty-state" id="ai-analysis-empty" style="display:none;">No analysis records available.</div>
+      </div>
+      <div class="live-panel" style="margin-top:1.4rem;">
+        <div class="live-head">
+          <span class="live-state" id="ai-reports-state">Loading…</span>
+        </div>
+        <div class="live-list" id="ai-reports-list"></div>
+        <div class="empty-state" id="ai-reports-empty" style="display:none;">No advisory reports available.</div>
+      </div>
     </div>
   </section>
 
@@ -334,6 +454,17 @@
         Module 6 is an archival and observability layer: it preserves security events for
         audit and makes them visible through CloudWatch — it does not perform enforcement.
       </p>
+      <div class="aws-live-status" id="aws-live-status" role="status">
+        <span class="status-pill">Loading AWS integration status&#8230;</span>
+      </div>
+      <div class="cloudwatch-live" style="margin-top:1.5rem;">
+        <div class="live-head">
+          <span class="live-title">CloudWatch Mirror <span class="tag-advisory" style="margin-left:0.5rem;">Observability</span></span>
+          <span class="live-state" id="aws-logs-state">Loading&#8230;</span>
+        </div>
+        <div class="live-list" id="aws-logs-list"></div>
+        <p class="status-hint">Read-only view of the mirrored CloudWatch summaries (Module 6) proxied server-side. Refreshed with the rest of the dashboard.</p>
+      </div>
       <div class="grid-3">
         <div class="card reveal">
           <div class="card-icon">&#128451;</div>
@@ -397,10 +528,12 @@
   <!-- ================= DEMO ================= -->
   <section class="section" id="demo">
     <div class="container">
-      <h2 class="section-title">Interactive <span class="accent">Demo</span></h2>
+      <h2 class="section-title">Interactive <span class="accent">Demo</span> <span class="tag-advisory">Frontend Demonstration</span></h2>
       <p class="section-sub">
-        A simulated walk-through of the detection &rarr; response pipeline. Click a scenario to see how the
-        deterministic pipeline reacts. <em>(Simulation for presentation purposes — no live infrastructure is contacted.)</em>
+        This is a <strong>frontend-only simulation</strong> of the detection &rarr; response
+        pipeline for presentation. Clicking a scenario below <strong>does not</strong> execute
+        Falco detection, trigger Module 5 response, or contact any live backend. For real,
+        read-only data, see the Runtime Detections and Incident Audit sections above.
       </p>
       <div class="demo-panel reveal">
         <div class="demo-controls">

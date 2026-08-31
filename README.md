@@ -32,7 +32,7 @@ Python • Flask • Docker • Trivy • Kubernetes • Linux • Bash • Git 
 
 ## Project Status
 
-- **Current phase:** Integration & Polish — all six modules complete
+- **Current phase:** Phase 7 — Hardening & Deployment (API auth, rate limiting, CORS, access logging) complete
 - **Target completion:** November 3/4, 2026
 - See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full development plan.
 
@@ -455,6 +455,66 @@ Or run a single test module:
 ```bash
 PYTHONPATH=. python -m unittest tests.test_app -v
 ```
+
+## Dashboard API & Hardening (Phase 7)
+
+The Flask backend exposes a read-only dashboard API (`app/api.py`, registered on
+the `/api` prefix) plus two **authenticated, rate-limited** mutating endpoints.
+It is the web-facing surface that the static S3 showcase (`website/`) polls.
+
+### Endpoints
+
+| Method | Endpoint | Auth | Notes |
+|---|---|---|---|
+| GET  | `/api/health` | no | service/health/version |
+| GET  | `/api/modules` | no | Module 1–7 presence status |
+| GET  | `/api/sandbox` | no | cluster read-only inspection; `503` when unreachable |
+| GET  | `/api/detections` | no | Falco alert log (`?limit=`, `?severity=`) |
+| GET  | `/api/incidents` | no | Module 5 audit log (read-only) |
+| GET  | `/api/security/scan` | no | latest Trivy report |
+| GET  | `/api/ai/analysis` | no | AI advisory records (read-only) |
+| GET  | `/api/ai/reports` | no | advisory reports list |
+| GET  | `/api/aws/status` | no | AWS config presence only |
+| GET  | `/api/aws/logs` | no | server-side CloudWatch mirror (observability) |
+| GET  | `/api/config` | no | safe constants + capability flags |
+| POST | `/api/security/scan` | **Bearer token** | trigger a validated Trivy scan |
+| POST | `/api/aws/sync` | **Bearer token** | trigger the Module 6 archival sync (server-side) |
+
+### Hardening controls
+
+- **Authentication (mutating endpoints).** `POST /api/aws/sync` and
+  `POST /api/security/scan` require `Authorization: Bearer <SCS_ADMIN_TOKEN>`.
+  Token compares are constant-time (`hmac.compare_digest`). If the token is not
+  configured the endpoints fail closed (`503 auth_not_configured`); a missing
+  or wrong token returns `401`. Read-only endpoints stay open for the public
+  dashboard.
+- **Rate limiting.** Fixed-window, per-token when authenticated and per-IP
+  otherwise. Returns `429` when exceeded. The static frontend never holds a
+  token, so browser-triggered writes are not possible by design.
+- **Exact-origin CORS.** Enabled only via `SCS_CORS_ORIGINS`
+  (comma-separated exact origins). Non-listed origins get **no** CORS headers,
+  and `Access-Control-Allow-Origin` is never `*`. `OPTIONS` preflight is
+  handled for mutating requests (`GET, POST, OPTIONS`).
+- **Structured access logging.** Every request is appended as one JSON line to
+  `logs/api-access.jsonl` (or `SCS_ACCESS_LOG`). The log records method, path,
+  status, duration, and a hashed client identifier — it **never** contains
+  Authorization headers, request bodies, or credentials.
+
+### Configuration environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SCS_ADMIN_TOKEN` | *(unset)* | bearer token required for mutating endpoints |
+| `SCS_CORS_ORIGINS` | *(unset)* | comma-separated exact origins allowed CORS |
+| `SCS_RATE_LIMIT_ENABLED` | `1` | set to `0`/`false` to disable rate limiting |
+| `SCS_RATE_LIMIT_READS` | `1000` | read requests/minute per client |
+| `SCS_RATE_LIMIT_WRITES` | `300` | mutating requests/minute per client |
+| `SCS_ACCESS_LOG` | `logs/api-access.jsonl` | access-log JSONL path |
+
+> **Deployment note.** For any non-local deployment run the app behind an HTTPS
+> reverse proxy with a production WSGI server (e.g. `gunicorn`) and set
+> `SCS_CORS_ORIGINS` to the S3 website origin. Never set `SCS_ADMIN_TOKEN` to a
+> value committed to the repository, and never ship it inside `website/`.
 
 ## License
 

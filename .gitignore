@@ -72,3 +72,6 @@ monitoring/aws/.secrets/
 # Trivy vulnerability scan cache (downloaded DB, temp)
 .trivy-cache/
 
+# Phase 7: API access logs (generated artifacts, never committed)
+logs/
+
