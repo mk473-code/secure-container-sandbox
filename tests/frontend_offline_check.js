@@ -147,8 +147,8 @@ setTimeout(() => {
     elements["status-hint"].textContent);
   check("refresh button re-enabled after failed refresh",
     elements["btn-refresh"].disabled === false);
-  check("auto-refresh interval registered (single conservative timer)",
-    intervals.length === 1);
+  check("no automatic refresh timer registered (repeated refresh disabled)",
+    intervals.length === 0, "intervals=" + intervals.length);
 
   console.log("\n======================================");
   if (failures === 0) {

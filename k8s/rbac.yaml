@@ -1,0 +1,89 @@
+# RBAC for the Secure Container Sandbox dashboard API (Module 3).
+#
+# The Flask application runs read-only `kubectl` commands to report live
+# sandbox status (/api/sandbox). This grants the minimal set of
+# permissions required for those read-only operations:
+#   - get namespace       (cluster-scoped)
+#   - get deployment      (namespaced)
+#   - list/get pods       (namespaced)
+#
+# No write, create, update, or delete permissions are granted.
+
+---
+# ServiceAccount used by the dashboard application pod.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sandbox-api
+  namespace: secure-container-sandbox
+  labels:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: sandbox-api
+
+---
+# ClusterRole for namespace-level read (namespaces is a non-namespaced resource).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sandbox-api-namespace-reader
+  labels:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: sandbox-api
+rules:
+- apiGroups: [""]
+  resources: ["namespaces"]
+  verbs: ["get", "list"]
+
+---
+# Role for deployment and pod read in the sandbox namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-api-workload-reader
+  namespace: secure-container-sandbox
+  labels:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: sandbox-api
+rules:
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+
+---
+# Bindings tying the roles to the ServiceAccount.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sandbox-api-namespace-reader-binding
+  labels:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: sandbox-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: sandbox-api-namespace-reader
+subjects:
+- kind: ServiceAccount
+  name: sandbox-api
+  namespace: secure-container-sandbox
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sandbox-api-workload-reader-binding
+  namespace: secure-container-sandbox
+  labels:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: sandbox-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sandbox-api-workload-reader
+subjects:
+- kind: ServiceAccount
+  name: sandbox-api
+  namespace: secure-container-sandbox

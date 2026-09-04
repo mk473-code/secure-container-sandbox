@@ -264,16 +264,24 @@ def _resolve_path(obj, dotted):
     """Resolve a dotted spec path with optional [0] indexing, e.g.
     'spec.template.spec.containers[0].securityContext'."""
     cur = obj
-    for token in dotted.replace("]", "").split("."):
-        if isinstance(cur, list):
-            try:
-                cur = cur[int(token)]
-                continue
-            except (ValueError, IndexError):
+    # Split into key tokens and [N] array-index tokens, preserving order.
+    # The previous implementation stripped only ']' so that 'containers[0'
+    # became a single token that never matched the dict key 'containers',
+    # causing every container-scoped security control to resolve as None /
+    # False even though the controls were actually enforced.
+    for part in re.findall(r'[^.\[\]]+|\[\d+\]', dotted):
+        if part.startswith("["):
+            idx = int(part[1:-1])
+            if not isinstance(cur, list):
                 return None
-        if not isinstance(cur, dict) or token not in cur:
-            return None
-        cur = cur[token]
+            try:
+                cur = cur[idx]
+            except IndexError:
+                return None
+        else:
+            if not isinstance(cur, dict) or part not in cur:
+                return None
+            cur = cur[part]
     return cur
 
 
@@ -1028,15 +1036,10 @@ def _reset_rate_limits():
 
 
 def _preflight_response(origin):
-    """Answer a CORS preflight. 204 with headers only for allow-listed origins."""
+    """Answer a CORS preflight. 204 with headers only for allowed origins."""
     resp = current_app.response_class("", status=204)
-    if origin and origin in _allowed_origins():
-        resp.headers["Access-Control-Allow-Origin"] = origin
-        resp.headers["Vary"] = "Origin"
-        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = \
-            "Content-Type, Authorization"
-        resp.headers["Access-Control-Max-Age"] = "600"
+    for name, value in _cors_headers(origin).items():
+        resp.headers[name] = value
     return resp
 
 
@@ -1121,17 +1124,58 @@ def _allowed_origins():
     return {origin.strip() for origin in raw.split(",") if origin.strip()}
 
 
+def _is_loopback_http_origin(origin):
+    """True for plain-HTTP origins on the local loopback interface.
+
+    Used ONLY to make the standalone /website/ development preview work
+    without listing every ephemeral dev-server port. Never matches
+    non-loopback hosts, HTTPS-offload deployments, or wildcards.
+    """
+    if not isinstance(origin, str):
+        return False
+    match = re.match(r"^http://(127\.0\.0\.1|\[::1\]|localhost"
+                     r"|.*\.localhost)(:\d+)?$", origin)
+    return bool(match)
+
+
+def _origin_allowed(origin):
+    """Exact-origin CORS decision.
+
+    Allowed when the origin is in the SCS_CORS_ORIGINS allow-list, or when
+    it is a loopback HTTP origin (used by the local static preview of
+    /website/ without listing ephemeral dev-server ports). Loopback support
+    can be disabled with SCS_CORS_DEV_LOOPBACK=0. Never a wildcard; only
+    the local loopback interface ever matches, and every mutating endpoint
+    still requires its bearer token regardless of origin.
+    """
+    if not origin:
+        return False
+    if origin in _allowed_origins():
+        return True
+    if os.environ.get("SCS_CORS_DEV_LOOPBACK", "1").lower() in (
+            "0", "false", "no", "off"):
+        return False
+    return _is_loopback_http_origin(origin)
+
+
+def _cors_headers(origin):
+    """CORS headers for an allowed exact origin, else an empty dict."""
+    if _origin_allowed(origin):
+        return {
+            "Access-Control-Allow-Origin": origin,
+            "Vary": "Origin",
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        }
+    return {}
+
+
 @api_bp.after_request
 def apply_cors(response):
-    """Attach CORS headers only for allow-listed exact origins."""
+    """Attach CORS headers only for allowed exact origins."""
     origin = request.headers.get("Origin")
-    if origin and origin in _allowed_origins():
-        response.headers["Access-Control-Allow-Origin"] = origin
-        response.headers["Vary"] = "Origin"
-        response.headers["Access-Control-Allow-Methods"] = \
-            "GET, POST, OPTIONS"
-        response.headers["Access-Control-Allow-Headers"] = \
-            "Content-Type, Authorization"
+    for name, value in _cors_headers(origin).items():
+        response.headers[name] = value
     return response
 
 

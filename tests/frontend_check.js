@@ -88,8 +88,8 @@ check("api failures captured not swallowed",
 check("no hardcoded fake event/incident data",
   !/"severity"\s*:\s*"(CRITICAL|WARNING)"/.test(js),
   "frontend must never embed sample security events");
-check("demo explicitly labelled frontend simulation",
-  /Frontend Demonstration/.test(html) && /frontend-only simulation/.test(html));
+check("no redundant demo/workflow section remains",
+  !/id="demo"/.test(html) && !/Integrated Workflow/.test(html));
 
 /* 4. No credentials ---------------------------------------------------- */
 console.log("\n4. Credential hygiene");

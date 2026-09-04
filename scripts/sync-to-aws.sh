@@ -42,6 +42,20 @@ BUCKET="${AWS_BUCKET:-}"
 REGION="${AWS_REGION:-}"
 LOG_GROUP="${AWS_LOG_GROUP:-/secure-container-sandbox/security}"
 
+# ---- Windows (Git Bash / MSYS) compatibility ----
+# MSYS rewrites leading-slash CLI arguments (e.g. the CloudWatch
+# log-group name "/secure-container-sandbox/security") into Windows
+# paths like "C:/Program Files/Git/...", which breaks AWS resource
+# names and causes silent AccessDenied failures. Disabling argument
+# conversion fixes resource names but breaks local "/c/..." paths,
+# so local artifact paths are converted explicitly with cygpath.
+if uname -s | grep -qiE 'mingw|msys'; then
+    export MSYS_NO_PATHCONV=1
+    to_native() { cygpath -m "$1" 2>/dev/null || echo "$1"; }
+else
+    to_native() { echo "$1"; }
+fi
+
 missing=()
 [ -z "$BUCKET" ] && missing+=("AWS_BUCKET")
 [ -z "$REGION" ] && missing+=("AWS_REGION")
@@ -83,7 +97,7 @@ upload_artifact() {
     if [ "$DRY" = "1" ]; then
         echo "[aws] (dry-run) would upload $src -> s3://$BUCKET/$dst_key"
     else
-        aws s3 cp "$src" "s3://$BUCKET/$dst_key" --region "$REGION" \
+        aws s3 cp "$(to_native "$src")" "s3://$BUCKET/$dst_key" --region "$REGION" \
             --no-progress --sse AES256
         echo "[aws] uploaded $src -> s3://$BUCKET/$dst_key"
     fi
@@ -118,12 +132,27 @@ else
     aws logs create-log-group --log-group-name "$LOG_GROUP" --region "$REGION" 2>/dev/null || true
     # Create stream name and push the summary line.
     stream_name="sync-$(date -u +%Y%m%d)"
+    # PutLogEvents never auto-creates the stream either, so create it first
+    # (ResourceAlreadyExistsException means it already exists - fine, ignore).
+    aws logs create-log-stream \
+        --log-group-name "$LOG_GROUP" \
+        --log-stream-name "$stream_name" \
+        --region "$REGION" 2>/dev/null || true
+    # The summary is JSON containing commas, which AWS CLI shorthand
+    # (--log-events "timestamp=...,message=...") would mis-split. Pass the
+    # event through a temporary file in the CLI's JSON syntax instead.
+    events_file=$(mktemp)
+    ts_ms="$(date -u +%s)000"
+    printf '[{"timestamp": %s, "message": %s}]' \
+        "$ts_ms" "$(printf '%s' "$summary" | jq -Rs . 2>/dev/null || printf '"%s"' "$(printf '%s' "$summary" | sed 's/\\/\\\\/g; s/"/\\"/g')")" \
+        > "$events_file"
     aws logs put-log-events \
         --log-group-name "$LOG_GROUP" \
         --log-stream-name "$stream_name" \
-        --log-events "timestamp=$(date -u +%s)000,message=$summary" \
+        --log-events "file://$(to_native "$events_file")" \
         --region "$REGION" 2>/dev/null || \
         echo "[aws] (warn) CloudWatch Logs mirror failed; artifacts already uploaded."
+    rm -f "$events_file"
     echo "[aws] mirrored summary to logs:$LOG_GROUP/$stream_name"
 fi
 

@@ -3,18 +3,16 @@
 .gitignore
 .github/
 
-# Docker files
-Dockerfile
+# Docker build files (Dockerfile needed in image for Module 1 status check;
+# .dockerignore is not needed at runtime.)
 .dockerignore
 
 # Documentation and planning (not needed in image)
 README.md
 PROJECT_PLAN.md
-docs/
 
-# Tests and scripts (not needed in image)
+# Tests (not needed in image)
 tests/
-scripts/
 
 # Python caches
 __pycache__/
