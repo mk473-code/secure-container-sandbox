@@ -651,6 +651,46 @@ class HardeningTestCase(unittest.TestCase):
                 "/api/health", environ_base={"REMOTE_ADDR": "10.99.99.99"})
         self.assertEqual(r.status_code, 429)
         self.assertEqual(r.get_json()["error"], "rate_limited")
+        # 429 responses must tell a legitimate client when the window resets
+        # so it can back off cleanly instead of retrying immediately.
+        self.assertIn("Retry-After", r.headers)
+
+    def test_dashboard_read_burst_not_rejected(self):
+        """Reproduces the dashboard's normal traffic pattern: each page load
+        fires one concurrent burst of every read-only GET endpoint, and a
+        manual Refresh repeats it. Under the default limits none of these
+        requests may ever be rejected with 429 (regression test for the
+        dashboard showing 'Backend Unavailable' / HTTP 429 on load).
+        Mutating endpoints keep their separate, stricter budget.
+        """
+        dashboard_gets = [
+            "/api/config", "/api/health", "/api/modules", "/api/sandbox",
+            "/api/detections", "/api/incidents", "/api/aws/status",
+            "/api/security/scan", "/api/ai/analysis", "/api/ai/reports",
+        ]
+        # Default limits (no env override): initial load + two manual
+        # refreshes back to back, exactly as the dashboard issues them.
+        for _ in range(3):
+            for p in dashboard_gets:
+                r = self.client.get(
+                    p, environ_base={"REMOTE_ADDR": "10.66.66.66"})
+                if p == "/api/sandbox":
+                    # 503 is the honest, documented degraded state when no
+                    # Kubernetes cluster is reachable (cluster_unreachable);
+                    # it is a legitimate response, never a rate-limit reject.
+                    self.assertIn(r.status_code, (200, 503), p)
+                    self.assertNotEqual(r.get_json().get("error"),
+                                        "rate_limited", p)
+                else:
+                    self.assertEqual(
+                        r.status_code, 200,
+                        "dashboard GET %s was rate limited" % p)
+        # The separate write budget is untouched: POST /api/aws/sync without
+        # a token is still rejected on auth, not silently allowed.
+        with mock.patch.dict(os.environ, {"SCS_ADMIN_TOKEN": "sekret"}):
+            r = self.client.post("/api/aws/sync", json={"dry_run": True},
+                                 environ_base={"REMOTE_ADDR": "10.66.66.66"})
+        self.assertEqual(r.status_code, 401)
 
     def test_rate_limit_scoped_by_token(self):
         with mock.patch.dict(os.environ, {"SCS_RATE_LIMIT_READS": "2"}):

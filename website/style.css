@@ -191,33 +191,6 @@ img, svg {
   padding: var(--space-6) var(--space-6) var(--space-12);
 }
 
-.demo-banner {
-    border: 1px solid var(--accent);
-    background: rgba(34, 211, 238, 0.06);
-    border-left: 3px solid var(--accent);
-    border-radius: var(--radius-sm);
-    padding: var(--space-3) var(--space-4);
-    margin-bottom: var(--space-6);
-    color: var(--text);
-    font-size: 0.9rem;
-}
-
-.demo-banner strong {
-    color: var(--accent);
-    letter-spacing: 0.04em;
-}
-
-.demo-btn {
-    border: 1px dashed var(--border);
-}
-
-.demo-btn.active {
-    border-color: var(--accent);
-    border-style: solid;
-    color: var(--accent);
-    background: rgba(34, 211, 238, 0.08);
-}
-
 section {
   scroll-margin-top: 92px;
   margin-bottom: var(--space-12);

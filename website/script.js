@@ -11,16 +11,18 @@
 
 var API_BASE = (function () {
     /* Same-origin API access is preferred: when the dashboard is served by
-       the backend itself (/dashboard), relative /api/* paths need no CORS.
-       Only when the site is statically previewed (e.g. /website/ on a dev
-       file server) do we address the local backend origin explicitly. The
-       preview port is never hardcoded; the backend's SCS_CORS_ORIGINS
-       allow-list decides which preview origins may call the API. */
+       the backend itself (either /dashboard or /website/ on the Flask port),
+       relative /api/* paths need no CORS. Any other host (e.g. a static
+       preview such as VS Code Live Server at http://127.0.0.1:5500/website/)
+       addresses the local backend origin explicitly. The backend's
+       SCS_CORS_ORIGINS allow-list plus its loopback development rule decide
+       which preview origins may call the API; no wildcard is ever used. */
     try {
         var loc = window.location;
         if (loc && (loc.protocol === "http:" || loc.protocol === "https:") &&
-            loc.pathname.indexOf("/dashboard") === 0) {
-            return ""; /* backend-served dashboard: same origin as /api/* */
+            (loc.hostname === "127.0.0.1" || loc.hostname === "localhost") &&
+            String(loc.port) === "5000") {
+            return ""; /* backend-served page: same origin as /api/* */
         }
     } catch (e) { /* non-browser context: keep the explicit default */ }
     return "http://127.0.0.1:5000";
@@ -685,7 +687,6 @@ function renderStatusGrid(online) {
 }
 
 function render() {
-    if (demoMode) { renderDemo(); return; }
     var cfg = data.config;
     if (!cfg || cfg.error) {
         renderOffline();
@@ -706,157 +707,7 @@ function render() {
     renderKPIs();
 }
 /* ------------------------------------------------------------------ */
-/*  Demo Mode — explicitly user-enabled, frontend-only                */
-/*                                                                    */
-/*  Real API data is ALWAYS the default and preferred source. Demo    */
-/*  Mode is off by default, must be enabled by the user, and its      */
-/*  local demonstration dataset is never presented as live backend    */
-/*  output (a persistent DEMO MODE banner is shown while active).     */
-/*  No polling, no reload: disabling Demo Mode triggers one manual    */
-/*  refresh of the real API.                                          */
-/* ------------------------------------------------------------------ */
-
-var demoMode = false;
-
-/* Local demonstration dataset. Clearly synthetic, clearly separated,
-   and never mixed into real API results. */
-var DEMO_DATA = {
-    modules: {
-        modules: [
-            { id: 1, status: 'implemented', name: 'Containerization' },
-            { id: 2, status: 'implemented', name: 'Vulnerability Shield' },
-            { id: 3, status: 'implemented', name: 'Secure Sandbox' },
-            { id: 4, status: 'implemented', name: 'Runtime Detection' },
-            { id: 5, status: 'implemented', name: 'Automated Response' },
-            { id: 6, status: 'implemented', name: 'Cloud Integration' },
-            { id: 7, status: 'implemented', name: 'AI-Assisted Security Analysis' }
-        ]
-    },
-    sandbox: {
-        available: true,
-        namespace: 'demo-namespace (DEMO)',
-        deployment: 'demo-deployment (DEMO)',
-        pods: { running: 1, total: 1 },
-        app_health: { status: 'ok (demo)' },
-        security_controls: {
-            runAsNonRoot: true,
-            readOnlyRootFilesystem: true,
-            allowPrivilegeEscalation: false,
-            dropCapabilitiesALL: true,
-            seccompRuntimeDefault: true,
-            resourceLimits: true
-        }
-    },
-    detections: {
-        available: true,
-        count: 2,
-        records: [
-            { severity: 'CRITICAL', rule: 'DEMO: shell spawned in container', timestamp: 'demo timestamp', output: 'demo' },
-            { severity: 'WARNING', rule: 'DEMO: write below mount namespace', timestamp: 'demo timestamp', output: 'demo' }
-        ]
-    },
-    incidents: {
-        available: true,
-        count: 1,
-        records: [
-            { id: 'DEMO-INCIDENT-1', status: 'resolved (demo)', timestamp: 'demo timestamp' }
-        ]
-    },
-    scanReport: {
-        available: true,
-        report: {
-            ArtifactName: 'demo-image:v0 (DEMO DATA)',
-            CreatedAt: 'demo timestamp',
-            Results: [{
-                Target: 'demo target (DEMO DATA)',
-                Vulnerabilities: [{
-                    VulnerabilityID: 'DEMO-CVE-0001',
-                    Severity: 'LOW',
-                    PkgName: 'demo-package',
-                    InstalledVersion: '1.0.0',
-                    FixedVersion: '1.0.1'
-                }]
-            }]
-        }
-    },
-    /* AWS is never fabricated in demo mode: shown as not configured,
-       exactly like an unset backend. */
-    awsStatus: { configured: false, cli_installed: false, variables_set: {}, log_group_default: '' },
-    aiAnalysis: {
-        records: [{
-            analysis_id: 'DEMO-ANALYSIS-1',
-            severity: 'MEDIUM',
-            model: 'demo rule-based simulation',
-            degraded: true,
-            summary: 'Demonstration advisory record produced by frontend Demo Mode. This is not a live AI analysis.',
-            defensive_recommendations: ['Demo recommendation: verify the flagged workload against Module 3 controls.'],
-            investigation_steps: ['Demo step: review the corresponding detection record in Module 4.'],
-            created: 'demo timestamp'
-        }]
-    },
-    aiReports: { reports: [{ name: 'demo-analysis-report.md (DEMO DATA)', size: 0 }] }
-};
-
-function demoBannerEl() { return document.getElementById('demo-banner'); }
-function demoBtnEl() { return document.getElementById('btn-demo'); }
-
-function updateDemoUI() {
-    var banner = demoBannerEl();
-    var btn = demoBtnEl();
-    if (banner) { banner.hidden = !demoMode; }
-    if (btn) {
-        btn.textContent = demoMode ? 'Demo Mode: ON' : 'Demo Mode: Off';
-        btn.className = 'btn btn-ghost demo-btn' + (demoMode ? ' active' : '');
-        btn.setAttribute('aria-pressed', demoMode ? 'true' : 'false');
-    }
-}
-
-function renderDemoStatusGrid() {
-    var grid = document.getElementById('status-grid');
-    if (!grid) { return; }
-    grid.innerHTML = '';
-    grid.appendChild(makeRow('Backend', pill('Demo Mode', 'neutral')));
-    grid.appendChild(makeRow('Modules', pill('7/7 implemented (demo)', 'on')));
-    grid.appendChild(makeRow('Vulnerability Report', pill('Demo sample', 'neutral')));
-    grid.appendChild(makeRow('Sandbox controls', pill('Demo sample', 'neutral')));
-    grid.appendChild(makeRow('Runtime detections', pill('2 demo events', 'warn')));
-    grid.appendChild(makeRow('Incident history', pill('1 demo incident', 'warn')));
-    grid.appendChild(makeRow('AWS', pill('Not configured', 'off')));
-    grid.appendChild(makeRow('AI analysis', pill('Demo advisory', 'neutral')));
-}
-
-function renderDemo() {
-    /* Deep-copy the demo dataset into the shared store so the existing
-       render pipeline is reused unchanged. */
-    data = JSON.parse(JSON.stringify(DEMO_DATA));
-
-    showHint('DEMO MODE active — showing local demonstration data, not live backend output. ' +
-        'Disable Demo Mode or press Refresh Status to reload real API data.');
-
-    renderDemoStatusGrid();
-    renderModules();
-    renderSandbox();
-    renderDetections();
-    renderIncidents();
-    renderSecurity();
-    renderAI();
-    renderAWS();
-    renderKPIs();
-}
-
-function toggleDemo() {
-    demoMode = !demoMode;
-    updateDemoUI();
-    if (demoMode) {
-        render(); /* one-shot demo render; backend remains untouched */
-    } else {
-        refreshAll(); /* return to real API data immediately */
-    }
-}
-
-var demoBtn = demoBtnEl();
-if (demoBtn) { demoBtn.addEventListener('click', toggleDemo); }
-
+/*  Refresh — fetches all read-only endpoints once                    */
 /* ------------------------------------------------------------------ */
 /*  Refresh — fetches all read-only endpoints once                    */
 /* ------------------------------------------------------------------ */
@@ -875,7 +726,15 @@ function enableRefresh() {
     if (btn2) { btn2.disabled = false; }
 }
 
+/* Only one request burst may be in flight at a time: the initial load and
+   manual refreshes each fetch every read-only endpoint exactly once. This
+   keeps dashboard traffic well inside the backend's per-client read limit
+   (no polling, no retries, no reload). */
+var refreshInFlight = false;
+
 function refreshAll() {
+    if (refreshInFlight) { return; }
+    refreshInFlight = true;
     disableRefresh();
     showHint("Refreshing — contacting backend…");
 
@@ -891,6 +750,7 @@ function refreshAll() {
     fetchEndpoint("/api/ai/reports", "aiReports");
 
     Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]).then(function () {
+        refreshInFlight = false;
         enableRefresh();
         render();
     });

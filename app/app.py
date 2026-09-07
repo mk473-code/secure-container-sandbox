@@ -67,6 +67,35 @@ def create_app():
         """
         return send_from_directory(str(WEBSITE_DIR), filename)
 
+    @app.get("/website/")
+    def website_index():
+        """Serve the dashboard at /website/ (canonical static-safe base).
+
+        /website/style.css and /website/script.js resolve identically when
+        served by Flask or by a static dev preview (e.g. VS Code Live Server
+        on http://127.0.0.1:5500/website/), so the same HTML works in both
+        modes without duplicate files.
+        """
+        return send_from_directory(str(WEBSITE_DIR), "index.html")
+
+    @app.get("/website/<path:filename>")
+    def website_static(filename):
+        """Serve dashboard assets under /website/ (same files as /dashboard/*)."""
+        return send_from_directory(str(WEBSITE_DIR), filename)
+
+    # The dashboard HTML links its assets relatively ("style.css",
+    # "script.js"). When Flask serves the page from /dashboard (no trailing
+    # slash), the browser resolves those to /style.css and /script.js, so
+    # root-level routes are provided as an alias for the same files.
+    @app.get("/style.css")
+    def root_style():
+        return send_from_directory(str(WEBSITE_DIR), "style.css")
+
+    @app.get("/script.js")
+    def root_script():
+        return send_from_directory(str(WEBSITE_DIR), "script.js")
+
+
     # Read-only dashboard API (Phase 1) — see app/api.py. This adds the
     # /api/* read-only endpoints without modifying any security module.
     api_module.register_api(app)

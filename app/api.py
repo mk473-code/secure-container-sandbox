@@ -1097,6 +1097,10 @@ def _api_guard():
         resp = jsonify({"ok": False, "error": "rate_limited",
                         "detail": "too many requests, try again later"})
         resp.status_code = 429
+        # RFC 9110 Retry-After: tells a legitimate client exactly how long
+        # the current fixed window lasts so it can back off instead of
+        # hammering (which would keep the bucket exhausted).
+        resp.headers["Retry-After"] = str(int(RATE_LIMIT_WINDOW_SECONDS))
         return resp
 
     if _is_mutating_route():
