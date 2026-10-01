@@ -114,3 +114,4 @@ spec:
         - name: aws-env
           secret:
             secretName: aws-monitoring-env
+            optional: true
