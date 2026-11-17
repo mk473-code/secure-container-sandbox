@@ -1,6 +1,7 @@
 """Tests for SLSA-style provenance attestation (stage 28)."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,19 @@ from pathlib import Path
 from supply_chain import attestation as att
 
 KEY = b"test-key"
+
+
+def cli_env():
+    """Environment for CLI subprocesses.
+
+    Copies the real environment and only overrides the attestation key.
+    Replacing the environment outright (e.g. a POSIX-only PATH) breaks
+    Python startup on Windows, where the interpreter needs SystemRoot and
+    friends to initialize.
+    """
+    env = dict(os.environ)
+    env["SCS_ATTESTATION_KEY"] = "k"
+    return env
 
 
 class BuildStatementTestCase(unittest.TestCase):
@@ -117,14 +131,14 @@ class CliTestCase(unittest.TestCase):
                 [sys.executable, "-m", "supply_chain.attestation", "generate",
                  str(artifact), "--output", str(out)],
                 capture_output=True, text=True,
-                env={"PATH": "/usr/bin:/bin", "SCS_ATTESTATION_KEY": "k"},
+                env=cli_env(),
             )
             self.assertEqual(gen.returncode, 0, gen.stderr)
             ver = subprocess.run(
                 [sys.executable, "-m", "supply_chain.attestation", "verify",
                  str(out), "--artifact", str(artifact)],
                 capture_output=True, text=True,
-                env={"PATH": "/usr/bin:/bin", "SCS_ATTESTATION_KEY": "k"},
+                env=cli_env(),
             )
             self.assertEqual(ver.returncode, 0, ver.stderr)
             self.assertIn('"verified"', ver.stdout)
@@ -138,14 +152,14 @@ class CliTestCase(unittest.TestCase):
                 [sys.executable, "-m", "supply_chain.attestation", "generate",
                  str(artifact), "--output", str(out)],
                 capture_output=True, text=True,
-                env={"PATH": "/usr/bin:/bin", "SCS_ATTESTATION_KEY": "k"},
+                env=cli_env(),
             )
             artifact.write_bytes(b"changed")
             ver = subprocess.run(
                 [sys.executable, "-m", "supply_chain.attestation", "verify",
                  str(out), "--artifact", str(artifact)],
                 capture_output=True, text=True,
-                env={"PATH": "/usr/bin:/bin", "SCS_ATTESTATION_KEY": "k"},
+                env=cli_env(),
             )
             self.assertEqual(ver.returncode, 1)
             self.assertIn("digest_mismatch", ver.stdout)
