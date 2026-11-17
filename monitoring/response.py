@@ -14,19 +14,36 @@ deterministic, narrowly-scoped response policy:
     unknown alert   -> no action
     out-of-scope
     workload        -> no action (incident recorded as skipped)
+    stale alert     -> no action (incident recorded as skipped)
 
-Hard scoping guarantee: only the deployment named in
-``ALLOWED_WORKLOADS`` inside ``ALLOWED_NAMESPACE`` is ever touched.
-Unrelated Kubernetes workloads can never be affected.
+Safety properties (per the Phase 2 specification):
 
-DRY-RUN mode (``--dry-run``) plans and records every step without
-executing any cluster command.
+- Fail closed: unknown namespaces, unknown workloads, unknown rules,
+  unknown severities and unvalidated timestamps all get no action.
+- Freshness is validated by the responder itself from the event time -
+  a ``fresh`` flag inside the alert is never trusted on its own, so
+  historical alerts can never trigger a new response. Missing or
+  unparseable timestamps are rejected.
+- Duplicate prevention: a completed (or dry-run planned) response for
+  the same alert fingerprint inside the duplicate window is not
+  re-executed. Failed responses may be retried.
+- Explicit workload allowlist: only ALLOWED_WORKLOADS inside
+  ALLOWED_NAMESPACE is ever touched. Unrelated Kubernetes workloads can
+  never be affected.
+- Alert content is data, never commands: no alert-provided string is
+  ever executed.
+- Rollback: if isolation succeeded but a later step fails, the
+  responder attempts to restore the workload (scale back to 1) and
+  records the outcome.
+- DRY-RUN mode (``--dry-run``) plans and records every step without
+  executing any cluster command.
 
 Incident records are appended to
 ``monitoring/incidents/incident-log.jsonl``.
 
 Exit codes:
-    0 - nothing required a response (clean / warning-only / out-of-scope)
+    0 - nothing required a response (clean / warning-only / out-of-scope
+        / stale / duplicate)
     1 - response executed and verified successfully (or dry-run planned)
     4 - response was attempted but failed
     5 - usage error
@@ -43,7 +60,12 @@ from pathlib import Path
 
 # Reuse the Module 4 classification contract (do not duplicate it).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from detector import SANDBOX_RULES, SEVERITY_RANK  # noqa: E402
+from detector import (  # noqa: E402
+    SANDBOX_RULES,
+    SEVERITY_RANK,
+    _fingerprint,
+    _parse_event_time,
+)
 
 # ---------------------------------------------------------------------------
 # Response policy — deterministic, no AI.
@@ -62,6 +84,13 @@ SEVERITY_RESPONSE = {
 DEFAULT_INCIDENT_LOG = Path(__file__).with_name("incidents") / "incident-log.jsonl"
 HEALTH_URL = "http://localhost:5000/health"
 ROLLOUT_TIMEOUT = "120s"
+
+# Freshness window for alerts, validated independently of the detector.
+STALE_TTL_SECONDS = 300
+
+# Window during which a completed response for the same fingerprint is
+# treated as a duplicate and not re-executed.
+DUPLICATE_WINDOW_SECONDS = 600
 
 # Module 3 security controls that must remain intact after replacement.
 SECURITY_CHECKS = {
@@ -116,13 +145,85 @@ def response_action_for(severity: str) -> str:
     return SEVERITY_RESPONSE.get(str(severity).upper(), "none")
 
 
+def alert_freshness(alert: dict, ttl_seconds: int = STALE_TTL_SECONDS,
+                    now: datetime | None = None) -> bool:
+    """Validate event freshness from the alert's own timestamp.
+
+    Never trusts an embedded ``fresh`` flag: a historical or untimed
+    alert cannot trigger a response. Missing or unparseable timestamps
+    fail closed.
+    """
+    now = now or datetime.now(timezone.utc)
+    parsed = _parse_event_time(alert.get("time"))
+    if parsed is None:
+        return False
+    return (now - parsed).total_seconds() <= ttl_seconds
+
+
+def alert_fingerprint(alert: dict) -> str:
+    """Fingerprint an alert exactly as the detector does."""
+    return alert.get("fingerprint") or _fingerprint({
+        "rule": alert.get("rule", ""),
+        "container": alert.get("container") or "",
+        "image": alert.get("image") or "",
+        "namespace": alert.get("namespace") or "",
+        "output": alert.get("output", ""),
+    })
+
+
+def _load_recent_incidents(log_path: Path) -> list[dict]:
+    """Read past incident records (best effort)."""
+    records = []
+    if not log_path.exists():
+        return records
+    try:
+        with open(log_path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(rec, dict):
+                    records.append(rec)
+    except OSError:
+        pass
+    return records
+
+
+# Results after which re-executing the same alert would be a duplicate.
+_DUPLICATE_RESULTS = {"response_complete", "dry_run_planned"}
+
+
+def is_duplicate_response(fingerprint: str, log_path: Path,
+                          window_seconds: int = DUPLICATE_WINDOW_SECONDS,
+                          now: datetime | None = None) -> bool:
+    """True when a completed response for this fingerprint is in-window."""
+    now = now or datetime.now(timezone.utc)
+    for rec in _load_recent_incidents(log_path):
+        if rec.get("fingerprint") != fingerprint:
+            continue
+        if rec.get("result") not in _DUPLICATE_RESULTS:
+            continue  # failed or skipped responses may be retried
+        past = _parse_event_time(rec.get("time"))
+        if past is None:
+            continue  # cannot compare times; do not block on bad records
+        if (now - past).total_seconds() <= window_seconds:
+            return True
+    return False
+
+
 def base_incident(alert: dict, scope: dict | None, action: str,
                   dry_run: bool) -> dict:
     return {
         "time": utc_now(),
         "event_rule": alert.get("rule"),
         "event_output": (alert.get("output") or "")[:300],
+        "event_time": alert.get("time"),
         "severity": alert.get("severity"),
+        "fingerprint": alert_fingerprint(alert),
         "namespace": scope["namespace"] if scope else alert.get("namespace"),
         "deployment": scope["deployment"] if scope else None,
         "pod": scope["pod"] if scope else alert.get("pod"),
@@ -131,6 +232,7 @@ def base_incident(alert: dict, scope: dict | None, action: str,
         "steps": [],
         "replacement_status": None,
         "verification": None,
+        "rollback": None,
         "result": None,
     }
 
@@ -162,6 +264,15 @@ def deploy_replacement(scope: dict, dry_run: bool) -> tuple[bool, str]:
     """Scale the Deployment back to 1 — fresh pods from known-good spec."""
     if dry_run:
         return True, "dry-run: would scale deployment back to 1 replica"
+    rc, out = kubectl(["-n", scope["namespace"], "scale",
+                       f"deployment/{scope['deployment']}", "--replicas=1"])
+    return rc == 0, out
+
+
+def restore_workload(scope: dict, dry_run: bool) -> tuple[bool, str]:
+    """Rollback: restore service after a failed response."""
+    if dry_run:
+        return True, "dry-run: no changes made; nothing to roll back"
     rc, out = kubectl(["-n", scope["namespace"], "scale",
                        f"deployment/{scope['deployment']}", "--replicas=1"])
     return rc == 0, out
@@ -215,7 +326,10 @@ def check_security_controls(scope: dict, dry_run: bool) -> tuple[bool, str]:
 
 
 def execute_response(alert: dict, dry_run: bool,
-                     incident_log: Path = DEFAULT_INCIDENT_LOG) -> tuple[int, dict]:
+                     incident_log: Path = DEFAULT_INCIDENT_LOG,
+                     stale_ttl: int = STALE_TTL_SECONDS,
+                     duplicate_window: int = DUPLICATE_WINDOW_SECONDS
+                     ) -> tuple[int, dict]:
     """Execute the response policy for one alert.
 
     Returns (exit_code, incident).
@@ -225,6 +339,15 @@ def execute_response(alert: dict, dry_run: bool,
     scope = workload_scope(alert)
 
     incident = base_incident(alert, scope, action, dry_run)
+
+    # --- Freshness gate (validated here, never trusted from the alert) ---
+    if not alert_freshness(alert, ttl_seconds=stale_ttl):
+        record_step(incident, "freshness", "skipped",
+                    "alert is stale or has no valid timestamp; historical "
+                    "events can never trigger a response")
+        incident["result"] = "skipped_stale"
+        write_incident(incident, incident_log)
+        return 0, incident
 
     # --- Policy decisions -------------------------------------------------
     if scope is None:
@@ -256,10 +379,22 @@ def execute_response(alert: dict, dry_run: bool,
         write_incident(incident, incident_log)
         return 0, incident
 
+    # --- Duplicate gate (destructive actions only) ------------------------
+    if is_duplicate_response(incident["fingerprint"], incident_log,
+                             window_seconds=duplicate_window):
+        record_step(incident, "duplicate", "skipped",
+                    "a completed response for this alert fingerprint "
+                    "already exists within the duplicate window")
+        incident["result"] = "skipped_duplicate"
+        write_incident(incident, incident_log)
+        return 0, incident
+
     # --- CRITICAL: isolate -> replace -> verify ---------------------------
+    isolated = False
     try:
         ok, detail = isolate_workload(scope, dry_run)
         record_step(incident, "isolate", "ok" if ok else "failed", detail)
+        isolated = ok and not dry_run
         if not ok:
             raise RuntimeError(f"isolation failed: {detail}")
 
@@ -291,6 +426,11 @@ def execute_response(alert: dict, dry_run: bool,
         return 1, incident
 
     except RuntimeError as exc:
+        if isolated:
+            ok_rb, detail_rb = restore_workload(scope, dry_run)
+            record_step(incident, "rollback", "ok" if ok_rb else "failed",
+                        detail_rb)
+            incident["rollback"] = "restored" if ok_rb else "rollback_failed"
         record_step(incident, "abort", "failed", str(exc))
         incident["result"] = "response_failed"
         write_incident(incident, incident_log)
@@ -326,6 +466,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--incident-log", type=Path,
                         default=DEFAULT_INCIDENT_LOG,
                         help="Path of the JSON-lines incident log")
+    parser.add_argument("--stale-ttl", type=int, default=STALE_TTL_SECONDS,
+                        help="Seconds after which an alert is stale and "
+                             "cannot trigger a response. Default: %(default)s.")
+    parser.add_argument("--duplicate-window", type=int,
+                        default=DUPLICATE_WINDOW_SECONDS,
+                        help="Seconds during which a completed response for "
+                             "the same alert fingerprint is not repeated. "
+                             "Default: %(default)s.")
     args = parser.parse_args(argv)
 
     if args.alert_file is not None:
@@ -337,7 +485,9 @@ def main(argv: list[str] | None = None) -> int:
     exit_codes = []
     for alert in alerts:
         code, incident = execute_response(alert, args.dry_run,
-                                          args.incident_log)
+                                          args.incident_log,
+                                          stale_ttl=args.stale_ttl,
+                                          duplicate_window=args.duplicate_window)
         exit_codes.append(code)
         print(f"[RESPONSE] {incident['response_action']:20s} "
               f"{incident['result']:22s} {alert.get('rule', '?')}",

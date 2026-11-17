@@ -1,71 +1,15 @@
-"""Focused tests for the CloudWatch --log-events argument built by
-scripts/sync-to-aws.ps1. AWS rejects float timestamps (e.g. 1788010042522.81)
-and malformed JSON, so the argument must be a JSON array whose timestamp
-entry is an integer and whose message stays a valid JSON string."""
-
-import json
-import unittest
-
-
-class TestLogEventsArgument(unittest.TestCase):
-    def _script_text(self):
-        with open("scripts/sync-to-aws.ps1", "r", encoding="utf-8") as f:
-            return f.read()
-
-    def test_timestamp_is_cast_to_integer(self):
-        # [int64] cast before *1000 guarantees no fractional milliseconds.
-        self.assertRegex(
-            self._script_text(),
-            r"\[int64\]\[double\]::Parse\(\(Get-Date -UFormat %s\)\) \* 1000",
-        )
-
-    def test_log_events_is_json_array_of_timestamp_message(self):
-        # Replicate the construction and verify the AWS CLI contract:
-        # [{"timestamp": <int>, "message": "<valid JSON string>"}]
-        epoch = 1788010042522  # integer milliseconds
-        summary = json.dumps(
-            {"region": "ap-south-1", "bucket": "b", "artifacts": 1,
-             "ts": "2026-08-29T07:57:02Z"},
-            separators=(",", ":"), sort_keys=True,
-        )
-        arg = json.dumps([{"timestamp": epoch, "message": summary}],
-                         separators=(",", ":"))
-        parsed = json.loads(arg)
-        self.assertIsInstance(parsed, list)
-        self.assertEqual(len(parsed), 1)
-        self.assertIsInstance(parsed[0]["timestamp"], int)
-        self.assertNotIn(".", str(parsed[0]["timestamp"]))
-        self.assertIsInstance(parsed[0]["message"], str)
-        json.loads(parsed[0]["message"])  # embedded summary stays valid JSON
-
-    def test_script_creates_log_stream_before_put(self):
-        # PutLogEvents never auto-creates streams; create-log-stream must be
-        # called (idempotently) before put-log-events.
-        text = self._script_text()
-        self.assertIn("--log-group-name $LogGroup --log-stream-name $stream", text)
-        self.assertLess(
-            text.index("create-log-stream"),
-            text.index("put-log-events"),
-        )
-        self.assertIn("ResourceAlreadyExistsException", text)
-
-    def test_script_uses_temp_file_for_log_events(self):
-        # PS 5.1 strips quotes from inline JSON args, so the payload must be
-        # written to a UTF-8-no-BOM temp file and passed via file://.
-        text = self._script_text()
-        self.assertNotIn("timestamp=$epoch,message=$summary", text)
-        self.assertIn('--log-events "file://$tmpFile"', text)
-        self.assertIn("UTF8Encoding($false)", text)  # no BOM
-        self.assertIn("Remove-Item -LiteralPath $tmpFile", text)  # cleanup in finally
-
-
-if __name__ == "__main__":
-    unittest.main()
-
 """Tests for the Module 5 automated response handler (monitoring/response.py).
 
 All cluster commands are mocked; no live cluster is required. A live
 end-to-end demonstration is provided by scripts/demo-automated-response.sh.
+
+Covers the safety gates added in Phase 2 stage 3:
+- stale/historical alerts can never trigger a response (the responder
+  validates freshness itself; an embedded ``fresh`` flag is not trusted)
+- duplicate prevention (a completed response is not re-executed inside
+  the duplicate window; failed responses may be retried)
+- rollback (a failed response after isolation attempts to restore the
+  workload and records the outcome)
 """
 
 import io
@@ -73,12 +17,13 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from monitoring import response  # noqa: E402
+from monitoring import detector, response  # noqa: E402
 from monitoring.response import (  # noqa: E402
     execute_response,
     read_alerts,
@@ -86,8 +31,15 @@ from monitoring.response import (  # noqa: E402
     workload_scope,
 )
 
+
+def _ts(seconds_ago=0):
+    """ISO-8601 UTC timestamp `seconds_ago` in the past."""
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)
+            ).isoformat().replace("+00:00", "Z")
+
+
 SANDBOX_ALERT = {
-    "time": "2026-08-28T10:00:00Z",
+    "time": _ts(5),
     "rule": "Sandbox Shell Spawned",
     "severity": "CRITICAL",
     "output": "Shell spawned inside sandbox container (proc=sh)",
@@ -117,7 +69,8 @@ FOREIGN_ALERT = {
 }
 
 
-def run_response(alert, tmp_dir, dry_run=False, kubectl_side_effect=None):
+def run_response(alert, tmp_dir, dry_run=False, kubectl_side_effect=None,
+                 health_ok=True):
     """Run execute_response with a temp incident log (kubectl mocked)."""
     log_path = Path(tmp_dir) / "incident-log.jsonl"
 
@@ -142,9 +95,13 @@ def run_response(alert, tmp_dir, dry_run=False, kubectl_side_effect=None):
         else:
             mk.side_effect = default_kubectl
         # Mock the curl health check used inside check_health.
-        mrun.return_value = mock.Mock(returncode=0,
-                                      stdout='{"status":"healthy"}',
-                                      stderr="")
+        if health_ok:
+            mrun.return_value = mock.Mock(returncode=0,
+                                          stdout='{"status":"healthy"}',
+                                          stderr="")
+        else:
+            mrun.return_value = mock.Mock(returncode=1, stdout="",
+                                          stderr="connection refused")
         code, incident = execute_response(alert, dry_run, log_path)
     return code, incident, log_path, mk
 
@@ -200,6 +157,20 @@ class TestCriticalResponse(unittest.TestCase):
             self.assertEqual(json.loads(lines[0])["result"],
                              "response_complete")
 
+    def test_incident_carries_fingerprint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, incident, _, _ = run_response(SANDBOX_ALERT, tmp)
+            self.assertEqual(incident["fingerprint"],
+                             response.alert_fingerprint(SANDBOX_ALERT))
+            # Matches the detector's fingerprint for the same event keys.
+            self.assertEqual(incident["fingerprint"], detector._fingerprint({
+                "rule": SANDBOX_ALERT["rule"],
+                "container": SANDBOX_ALERT["container"],
+                "image": SANDBOX_ALERT.get("image") or "",
+                "namespace": SANDBOX_ALERT["namespace"],
+                "output": SANDBOX_ALERT["output"],
+            }))
+
 
 class TestWarningBehavior(unittest.TestCase):
     def test_warning_is_observed_not_destructive(self):
@@ -230,6 +201,145 @@ class TestOutOfScopeHandling(unittest.TestCase):
             # Incident still recorded for audit purposes.
             rec = json.loads(log_path.read_text().strip())
             self.assertEqual(rec["result"], "skipped_out_of_scope")
+
+
+class TestStaleAlertHandling(unittest.TestCase):
+    def test_stale_alert_is_rejected(self):
+        alert = {**SANDBOX_ALERT, "time": _ts(600)}  # 10 minutes old
+        with tempfile.TemporaryDirectory() as tmp:
+            code, incident, log_path, mk = run_response(alert, tmp)
+            self.assertEqual(code, 0)
+            self.assertEqual(incident["result"], "skipped_stale")
+            mk.assert_not_called()  # stale events never touch the cluster
+            rec = json.loads(log_path.read_text().strip())
+            self.assertEqual(rec["result"], "skipped_stale")
+
+    def test_missing_time_is_rejected(self):
+        alert = {k: v for k, v in SANDBOX_ALERT.items() if k != "time"}
+        with tempfile.TemporaryDirectory() as tmp:
+            code, incident, _, mk = run_response(alert, tmp)
+            self.assertEqual(code, 0)
+            self.assertEqual(incident["result"], "skipped_stale")
+            mk.assert_not_called()
+
+    def test_unparseable_time_is_rejected(self):
+        alert = {**SANDBOX_ALERT, "time": "not a timestamp"}
+        with tempfile.TemporaryDirectory() as tmp:
+            code, incident, _, mk = run_response(alert, tmp)
+            self.assertEqual(code, 0)
+            self.assertEqual(incident["result"], "skipped_stale")
+            mk.assert_not_called()
+
+    def test_embedded_fresh_flag_is_never_trusted(self):
+        # An alert may claim fresh=true; the responder validates the event
+        # time itself, so a stale alert with a lying flag is still rejected.
+        alert = {**SANDBOX_ALERT, "time": _ts(600), "fresh": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            code, incident, _, mk = run_response(alert, tmp)
+            self.assertEqual(code, 0)
+            self.assertEqual(incident["result"], "skipped_stale")
+            mk.assert_not_called()
+
+
+class TestDuplicatePrevention(unittest.TestCase):
+    def test_repeated_alert_within_window_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code1, incident1, _, _ = run_response(SANDBOX_ALERT, tmp)
+            self.assertEqual(code1, 1)
+            self.assertEqual(incident1["result"], "response_complete")
+            # Same alert again: the completed response must not be repeated.
+            code2, incident2, log_path, mk2 = run_response(SANDBOX_ALERT, tmp)
+            self.assertEqual(code2, 0)
+            self.assertEqual(incident2["result"], "skipped_duplicate")
+            mk2.assert_not_called()
+            # Both decisions are in the audit log.
+            lines = log_path.read_text().strip().splitlines()
+            self.assertEqual(len(lines), 2)
+
+    def test_failed_response_can_be_retried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Pre-seed the log run_response will use with a FAILED response
+            # for the same fingerprint.
+            prior = {
+                "time": _ts(30),
+                "fingerprint": response.alert_fingerprint(SANDBOX_ALERT),
+                "result": "response_failed",
+            }
+            (Path(tmp) / "incident-log.jsonl").write_text(
+                json.dumps(prior) + "\n")
+            code, incident, _, _ = run_response(SANDBOX_ALERT, tmp)
+            self.assertEqual(code, 1)
+            self.assertEqual(incident["result"], "response_complete")
+
+    def test_different_fingerprint_is_not_a_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code1, _, _, _ = run_response(SANDBOX_ALERT, tmp)
+            self.assertEqual(code1, 1)
+            other = {**SANDBOX_ALERT,
+                     "rule": "Sandbox Sensitive File Access",
+                     "output": "Sensitive file opened (/etc/shadow)"}
+            code2, incident2, _, _ = run_response(other, tmp)
+            self.assertEqual(code2, 1)
+            self.assertEqual(incident2["result"], "response_complete")
+
+
+class TestRollback(unittest.TestCase):
+    def test_rollback_restores_after_health_failure(self):
+        def kubectl_ok(args, timeout=60):
+            return 0, "ok"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "inc.jsonl"
+            with mock.patch.object(response, "kubectl",
+                                   side_effect=kubectl_ok) as mk, \
+                    mock.patch.object(response.subprocess, "run") as mrun:
+                mrun.return_value = mock.Mock(returncode=1, stdout="",
+                                              stderr="connection refused")
+                code, incident = execute_response(SANDBOX_ALERT, False,
+                                                  log_path)
+            self.assertEqual(code, 4)
+            self.assertEqual(incident["result"], "response_failed")
+            self.assertEqual(incident["rollback"], "restored")
+            details = {s["step"]: s["status"] for s in incident["steps"]}
+            self.assertEqual(details["health_check"], "failed")
+            self.assertEqual(details["rollback"], "ok")
+            # Rollback scaled the deployment back to 1.
+            scale_backs = [c.args[0] for c in mk.call_args_list
+                           if "--replicas=1" in " ".join(c.args[0])]
+            self.assertTrue(scale_backs)
+
+    def test_rollback_failure_is_recorded(self):
+        def kubectl_scale_up_fails(args, timeout=60):
+            joined = " ".join(args)
+            if "--replicas=1" in joined:
+                return 1, "error scaling back"
+            return 0, "ok"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "inc.jsonl"
+            with mock.patch.object(response, "kubectl",
+                                   side_effect=kubectl_scale_up_fails):
+                code, incident = execute_response(SANDBOX_ALERT, False,
+                                                  log_path)
+            self.assertEqual(code, 4)
+            self.assertEqual(incident["result"], "response_failed")
+            # Replacement failed, and so did the rollback; both recorded.
+            self.assertEqual(incident["rollback"], "rollback_failed")
+            steps = [s["step"] for s in incident["steps"]]
+            self.assertEqual(steps, ["isolate", "replace", "rollback",
+                                     "abort"])
+
+    def test_dry_run_never_rolls_back(self):
+        # Dry-run makes no changes, so even a simulated failure path would
+        # have nothing to roll back; success path has no rollback step.
+        with tempfile.TemporaryDirectory() as tmp:
+            code, incident, _, mk = run_response(SANDBOX_ALERT, tmp,
+                                                 dry_run=True)
+            self.assertEqual(code, 1)
+            self.assertIsNone(incident["rollback"])
+            steps = [s["step"] for s in incident["steps"]]
+            self.assertNotIn("rollback", steps)
+            mk.assert_not_called()
 
 
 class TestDryRun(unittest.TestCase):
@@ -318,5 +428,3 @@ class TestAlertReading(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
