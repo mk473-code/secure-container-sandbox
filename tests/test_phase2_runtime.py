@@ -267,6 +267,29 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn('--resource-version=17', args)
         self.assertIn('--current-replicas=1', args)
 
+    def test_claim_not_finished_when_incident_persistence_fails(self):
+        import sqlite3
+        with patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}), patch('phase2.response.append_jsonl', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.engine.process(event(), True)
+        with sqlite3.connect(self.engine.claims.path) as db:
+            self.assertEqual(db.execute('SELECT state FROM claims').fetchone()[0], 'processing')
+        self.assertEqual(self.cluster.scales, [0, 1])
+
+    def test_claim_finished_only_after_final_audit(self):
+        import sqlite3
+        original = self.engine.audit.append
+        def fail_final(*args, **kwargs):
+            if args[3] == 'enforce':
+                raise OSError('disk full')
+            return original(*args, **kwargs)
+        with patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}), patch.object(self.engine.audit, 'append', side_effect=fail_final):
+            with self.assertRaises(OSError):
+                self.engine.process(event(), True)
+        with sqlite3.connect(self.engine.claims.path) as db:
+            self.assertEqual(db.execute('SELECT state FROM claims').fetchone()[0], 'processing')
+        self.assertTrue((self.root / 'incidents.jsonl').exists())
+
     def test_audit_edit_detected(self):
         audit = Audit(self.root)
         audit.append('test', 'tester', {}, 'verify', 'ok')
