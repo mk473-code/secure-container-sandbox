@@ -4,7 +4,7 @@ Do not perform a live response until dry-run checks and the supervisor's test
 boundaries are agreed. Use only the existing authorized sandbox namespace.
 
 1. Preserve local changes and confirm the branch/context. Run the read-only
-   `scripts/phase2-preflight.ps1`; do not recreate Docker/Kind/Falco.
+   `scripts/phase2-preflight.ps1 -Context YOUR_VERIFIED_EXISTING_CONTEXT`; do not recreate Docker/Kind/Falco.
 2. Run applicable tests. Leave the two parked image-availability tests alone until
    intentionally resuming that separate issue.
 3. Confirm fresh genuine Falco events carry namespace, pod name, pod UID and container
