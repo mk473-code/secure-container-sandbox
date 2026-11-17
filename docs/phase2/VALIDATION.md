@@ -105,3 +105,7 @@ and cluster operations are not called and source/window/fetch metadata is expose
 Actual browser smoke exercises an explicitly synthetic browser-only report fixture,
 including plain-text script-shaped content, without writing fixture scan evidence.
 Normal screenshots still use genuine empty local state, not those fixtures.
+
+## Windows laptop regression follow-up
+
+The first actual Windows 11 / Python 3.10.11 run at PR head c82af1e ran 296 tests with one failure: the retired shell-demo guard returned 1 instead of 4. That is not counted as a passing laptop suite. Shell discovery is being checked separately; Windows can resolve bare bash to a WSL launcher. The test now selects Git for Windows bash beside git.exe and includes captured stderr/stdout on mismatch. The retired demo contains only its refusal, with no unreachable cluster/attack body; the guard also handles CRLF. Two additional regressions assert the absent command body and CRLF behavior. The updated 298-test suite passes in the development environment, but the updated Windows run is pending. Six Docker exclusions remain unchanged.
