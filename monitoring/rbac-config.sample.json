@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "tokens": {
+    "<sha256 hex of an operator-issued token>": "viewer"
+  },
+  "_comment": "Copy to monitoring/rbac-config.json (git-ignored), set enabled=true, and add sha256 digests of tokens you issue yourself. This repo never issues or stores plaintext tokens."
+}
