@@ -51,9 +51,12 @@ class TestLiveStatusProvenance(unittest.TestCase):
         self.flask_app = Flask(__name__)
         api_phase2.register_phase2_api(self.flask_app)
         self.client = self.flask_app.test_client()
+        self.heartbeat = root / "collector-heartbeat.json"
         self._patches = [
             mock.patch.object(api_phase2, "ALERT_LOG", self.alert_log),
             mock.patch.object(api_phase2, "INCIDENT_LOG", self.incident_log),
+            mock.patch.object(api_phase2, "COLLECTOR_HEARTBEAT",
+                              self.heartbeat),
         ]
         for p in self._patches:
             p.start()
@@ -74,6 +77,18 @@ class TestLiveStatusProvenance(unittest.TestCase):
             a["origin"] = origin
         return a
 
+    def _write_heartbeat(self, *, age_seconds=0, dry_run=False,
+                         source_state="consuming", configured=True):
+        from datetime import timedelta
+        self.heartbeat.write_text(json.dumps({
+            "source": "falco_stream",
+            "updated": (datetime.now(timezone.utc)
+                        - timedelta(seconds=age_seconds)).isoformat(),
+            "dry_run": dry_run,
+            "source_state": source_state,
+            "collection_configured": configured,
+        }) + "\n", encoding="utf-8")
+
     def test_synthetic_only_feed_is_not_called_live(self):
         self._write_alerts([self._alert("attack_lab_synthetic")])
         body = self.client.get("/api/phase2/live-status").get_json()
@@ -81,13 +96,55 @@ class TestLiveStatusProvenance(unittest.TestCase):
         self.assertEqual(body["synthetic_alerts"], 1)
         self.assertIn("no live Falco feed", body["detail"])
 
-    def test_real_alerts_drive_the_feed_with_synthetic_counted(self):
+    def test_untagged_alerts_without_heartbeat_are_unknown_not_live(self):
+        # Fresh-looking timestamps alone are never feed-liveness proof.
         self._write_alerts([self._alert(), self._alert(),
                             self._alert("attack_lab_synthetic")])
         body = self.client.get("/api/phase2/live-status").get_json()
-        self.assertEqual(body["alert_feed"], "live")
-        self.assertEqual(body["fresh_alerts"], 2)
+        self.assertEqual(body["alert_feed"], "unknown")
+        self.assertEqual(body["unknown_alerts"], 2)
         self.assertEqual(body["synthetic_alerts"], 1)
+
+    def test_fresh_heartbeat_marks_feed_live(self):
+        self._write_alerts([self._alert("falco"),
+                            self._alert("attack_lab_synthetic")])
+        self._write_heartbeat(age_seconds=30)
+        body = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(body["alert_feed"], "live")
+        self.assertEqual(body["fresh_alerts"], 1)
+        self.assertEqual(body["synthetic_alerts"], 1)
+
+    def test_dry_run_collector_heartbeat_is_disclosed(self):
+        self._write_alerts([self._alert("falco")])
+        self._write_heartbeat(age_seconds=10, dry_run=True)
+        body = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(body["alert_feed"], "live")
+        self.assertIn("dry-run", body["detail"])
+
+    def test_reconnecting_source_is_not_called_live(self):
+        # Collector process alive but Falco source disconnected.
+        self._write_alerts([self._alert("falco")])
+        self._write_heartbeat(source_state="reconnecting")
+        body = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(body["alert_feed"], "reconnecting")
+        self.assertNotEqual(body["alert_feed"], "live")
+
+    def test_adhoc_stdin_collector_is_not_a_verified_feed(self):
+        # Heartbeat from an unconfigured (stdin) collection path.
+        self._write_alerts([self._alert("falco")])
+        self._write_heartbeat(configured=False)
+        body = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(body["alert_feed"], "unknown")
+
+    def test_stale_heartbeat_means_offline_even_with_fresh_alerts(self):
+        self._write_alerts([self._alert("falco")])
+        self._write_heartbeat(age_seconds=3600)
+        body = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(body["alert_feed"], "offline")
+
+    def test_empty_feed_is_empty(self):
+        body = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(body["alert_feed"], "empty")
 
 
 class TestIncidentProvenance(unittest.TestCase):
