@@ -23,3 +23,16 @@ false-positive/false-negative rates or 8GB-laptop memory evaluation.
 
 Do not interpret unexecuted tests as passing. No deployment or cloud resource was
 created. Remote GitHub branch/commit status is tracked separately from local work.
+
+## Remote milestone handoff
+
+Draft PR: https://github.com/mk473-code/secure-container-sandbox/pull/1
+
+The Phase 2 branch is based on the existing main history; main is untouched.
+All 39 changed/new files were read back from GitHub after upload. Four editor-only
+trailing-whitespace differences were reconciled locally and the 194-test suite
+and actual Flask/Chromium smoke were rerun on that content, passing. The recovery
+patch was also applied to a clean baseline copy and its 194-test suite passed.
+An accidental duplicate nested package initializer was removed on the branch.
+The draft remains unmerged, pending review and the genuine local-environment
+acceptance work listed above and in LIVE_VALIDATION.md.
