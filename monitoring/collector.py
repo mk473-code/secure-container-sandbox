@@ -289,11 +289,30 @@ def follow(stream_factory, *, max_reconnects=0,
     return combined
 
 
-def _popen_stream(cmd: str):
+def _checked_lines(proc, should_stop=None):
+    """Yield a source process's stdout lines; raise on abnormal exit.
+
+    A source that dies immediately (bad flags, wrong container, RBAC)
+    must surface its own stderr - silently treating it as a stream end
+    makes the collector retry forever with no diagnosable message.
+    """
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        yield line
+    rc = proc.wait()
+    if rc != 0 and not (should_stop is not None and should_stop()):
+        err = ""
+        if proc.stderr is not None:
+            err = proc.stderr.read().strip()
+        raise RuntimeError(
+            f"source exited with code {rc}: {err or 'no stderr'}")
+
+
+def _popen_stream(cmd: str, should_stop=None):
     """Return (line iterable, process) for a shell command."""
     proc = subprocess.Popen(shlex.split(cmd), stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True)
-    return proc.stdout, proc
+                            stderr=subprocess.PIPE, text=True)
+    return _checked_lines(proc, should_stop), proc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -374,7 +393,8 @@ def main(argv: list[str] | None = None) -> int:
                   on_error=note_error, should_stop=lambda: stopped["flag"])
     if args.follow:
         def factory():
-            out, _proc = _popen_stream(args.source_cmd)
+            out, _proc = _popen_stream(args.source_cmd,
+                                       lambda: stopped["flag"])
             return out
 
         stats = follow(factory, max_reconnects=args.max_reconnects,
@@ -392,3 +412,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
