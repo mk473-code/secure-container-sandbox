@@ -73,3 +73,64 @@
     container=%container.name image=%container.image.repository:%container.image.tag)
   priority: WARNING
   tags: [sandbox, runtime, tooling]
+
+# --- Rule 5: Network connection attempt -----------------------------------
+# The sandbox serves only local inbound HTTP; outbound connections from
+# inside the container are anomalous and may indicate data exfiltration or
+# a reverse shell callback.
+- rule: Sandbox Network Connection Attempt
+  desc: Detect outbound network connections initiated from inside the sandbox container.
+  condition: >
+    sandbox_container and
+    evt.type in (connect, accept) and
+    (not fd.sip in (127.0.0.1, 0.0.0.0))
+  output: >
+    Outbound network connection from sandbox container
+    (user=%user.name proc=%proc.name cmdline=%proc.cmdline
+    connection=%fd.sip:%fd.sport->%fd.dip:%fd.dport
+    container=%container.name image=%container.image.repository:%container.image.tag)
+  priority: CRITICAL
+  tags: [sandbox, runtime, network]
+
+# --- Rule 6: Privilege escalation attempt ---------------------------------
+- rule: Sandbox Privilege Escalation Attempt
+  desc: Detect attempts to escalate privileges inside the sandbox container.
+  condition: >
+    sandbox_container and
+    spawned_process and
+    proc.name in (sudo, su, pkexec, runas)
+  output: >
+    Privilege escalation attempted inside sandbox container
+    (user=%user.name proc=%proc.name cmdline=%proc.cmdline
+    container=%container.name image=%container.image.repository:%container.image.tag)
+  priority: CRITICAL
+  tags: [sandbox, runtime, privilege-escalation]
+
+# --- Rule 7: Execution from writable path ---------------------------------
+- rule: Sandbox Binary from Writable Path
+  desc: Detect binaries executed from world-writable directories inside the sandbox container.
+  condition: >
+    sandbox_container and
+    spawned_process and
+    (proc.exepath startswith /tmp or proc.exepath startswith /dev/shm or proc.exepath startswith /var/tmp)
+  output: >
+    Binary executed from writable path inside sandbox container
+    (user=%user.name proc=%proc.name exepath=%proc.exepath cmdline=%proc.cmdline
+    container=%container.name image=%container.image.repository:%container.image.tag)
+  priority: WARNING
+  tags: [sandbox, runtime, writable-path]
+
+# --- Rule 8: Encoded / obfuscated command execution -----------------------
+- rule: Sandbox Encoded Command Execution
+  desc: Detect base64 or other encoded command execution inside the sandbox container.
+  condition: >
+    sandbox_container and
+    spawned_process and
+    (proc.cmdline contains "base64 -d" or proc.cmdline contains "base64 --decode" or
+     proc.cmdline contains "echo " and proc.cmdline contains "| base64 -d")
+  output: >
+    Encoded command execution inside sandbox container
+    (user=%user.name proc=%proc.name cmdline=%proc.cmdline
+    container=%container.name image=%container.image.repository:%container.image.tag)
+  priority: WARNING
+  tags: [sandbox, runtime, obfuscation]

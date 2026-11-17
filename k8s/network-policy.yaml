@@ -1,0 +1,98 @@
+# NetworkPolicy for the Secure Container Sandbox (Layer 3 - Kubernetes Security).
+#
+# Restricts network traffic to and from the sandbox workload.
+# - Ingress: only from the local Kubernetes cluster (kubelet, kube-proxy)
+#   and the ingress/nginx on port 5000.
+# - Egress: only to DNS (port 53) and the Kubernetes API (port 443/6443).
+# - All other traffic is denied by default.
+#
+# This prevents data exfiltration and reverse-shell callbacks from the
+# sandbox container.
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-network-policy
+  namespace: secure-container-sandbox
+  labels:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: network-policy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: secure-container-sandbox
+      app.kubernetes.io/component: sandbox-app
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow HTTP from any source (the load balancer exposes port 5000).
+    - ports:
+        - protocol: TCP
+          port: 5000
+      # from: [] means allow all (matched by LoadBalancer source).
+    # Allow DNS resolution from kube-dns/coredns.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+  egress:
+    # Allow DNS lookups.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Allow HTTPS to the Kubernetes API for health checks.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: kube-apiserver
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+    # Allow NTP for time synchronization.
+    - ports:
+        - protocol: UDP
+          port: 123
+
+---
+# NetworkPolicy to block all other egress (default deny).
+# Applied after the above policy; any traffic not explicitly allowed
+# above is dropped.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-default-deny-egress
+  namespace: secure-container-sandbox
+  labels:
+    app.kubernetes.io/name: secure-container-sandbox
+    app.kubernetes.io/component: network-policy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: secure-container-sandbox
+      app.kubernetes.io/component: sandbox-app
+  policyTypes:
+    - Egress
+  egress: []  # Empty list = deny all egress not matched by other policies

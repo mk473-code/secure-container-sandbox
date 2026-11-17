@@ -1,0 +1,28 @@
+# Runs the project test suite in CI so every Phase 2 stage shows verified
+# results, not claims. See docs/phase2/BASELINE.md for the recorded baseline.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pytest
+
+      - name: Run test suite
+        # The deselected test needs a locally built image
+        # (secure-container-sandbox:v5) plus Trivy/Docker, which CI does not
+        # have. It is environment-dependent; see docs/phase2/BASELINE.md.
+        run: >-
+          python -m pytest tests/ -v
+          --deselect tests/test_security_gate.py::SecurityGateIntegrationTestCase::test_real_image_has_high_or_critical_vulns

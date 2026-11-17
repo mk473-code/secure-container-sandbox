@@ -17,9 +17,15 @@ driver:
   kind: modern_ebpf
 
 collector:
-  enabled: true
+  enabled: false
 
-tty: true
+tty: false
+
+# Host access required for eBPF CO-RE probe on WSL2 / Docker Desktop.
+# hostPID lets Falco see host processes for container/runtime detection.
+# hostNetwork lets Falco observe network events from the host namespace.
+hostPID: true
+hostNetwork: true
 
 # JSON output with the rule/output fields included, so the
 # `monitoring/detector.py` layer can parse alerts machine-readably.
@@ -98,5 +104,8 @@ customRules:
 # The single control-plane node must be tolerated for the DaemonSet.
 tolerations:
   - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+  - key: node-role.kubernetes.io/master
     operator: Exists
     effect: NoSchedule
