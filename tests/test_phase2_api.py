@@ -167,14 +167,14 @@ class RecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root/'policies').mkdir()
-            (root/'policies/p.json').write_text('{}')
+            (root/'policies/phase2.json').write_text('{}')
             (root/'policies/private.env').write_text('should-not-be-backed-up')
             destination = root/'config.zip'
             result = backup(root, destination)
             self.assertEqual(result['files'], 1)
             self.assertTrue(verify(destination, result['archive_sha256']))
             restore_to_staging(destination, root/'staged', result['archive_sha256'])
-            self.assertTrue((root/'staged/policies/p.json').exists())
+            self.assertTrue((root/'staged/policies/phase2.json').exists())
             with self.assertRaises(ValueError):
                 restore_to_staging(destination, root/'staged', result['archive_sha256'])
 
