@@ -174,7 +174,10 @@ python -m phase2.supply image YOUR_IMAGE_REFERENCE
 ```
 
 Add `--retain` to store sanitized reports for the authenticated dashboard.
-The adapters require Trivy on PATH and fail as unavailable otherwise. Source scan
+The adapters require Trivy on PATH and fail as unavailable otherwise. Scanner
+JSON must match the supported version-2 envelope and typed findings; malformed
+or unknown formats are errors, never PASS. No assessed targets is unassessed,
+not proof of clean source/image. SBOM generation is not a vulnerability pass. Source scan
 covers vulnerability, secret and misconfiguration scanners; it is not a substitute
 for full semantic SAST. Secret snippets are not returned or persisted. SBOM output
 must be CycloneDX. Cosign verification is exposed as a Python function using an
@@ -218,6 +221,19 @@ Confirm final permission scope with your AWS account administrator.
 
 Scheduled sync, notifications and cloud report publishing are not enabled.
 They can disclose security data or incur costs and need deliberate configuration.
+
+## Retained multi-source analysis
+
+Overview/advisory analysis includes the latest retained identified source/image
+scan for each mode/target and the latest static posture report. Repeated scans of
+the same target do not multiply findings. A later error/unavailable scan supersedes
+an older successful scan for prioritization, with unavailable coverage disclosed.
+Older reports without target/mode identity stay visible but are not scored.
+Sanitized vulnerability severity and policy/secret categories feed explainable
+factors. This is historical prioritization, not current image safety or full risk:
+workload importance, real network/detection effectiveness and source freshness still
+need separate evidence. Empty findings are not a security guarantee. Collector
+IP/hash enrichment and richer cross-event root-cause analysis remain open.
 
 ## API summary
 
