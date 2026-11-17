@@ -40,6 +40,10 @@ with tempfile.TemporaryDirectory() as root:
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'horizontal overflow'
             assert page.locator('[id^="module-"]').count() >= 7, 'original module UI missing'
             assert not errors, errors
+            page.get_by_role('button', name='Inspect processing consistency', exact=True).click()
+            page.get_by_text('Read-only consistency report.', exact=False).wait_for()
+            assert 'insufficient_claim_evidence' in page.locator('.p2-detail').inner_text()
+            assert not errors, errors
             page.get_by_role('button', name='Disconnect', exact=True).click()
             assert page.get_by_text('Disconnected; token discarded.').count() == 1
             browser.close()
