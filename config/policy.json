@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "gate": {
+    "severity_threshold": ["CRITICAL", "HIGH"]
+  },
+  "response": {
+    "dry_run": true,
+    "allowed_actions": ["alert", "quarantine_pod", "restart_pod", "network_isolate"]
+  },
+  "notifications": {
+    "enabled": false,
+    "channels": []
+  },
+  "collection": {
+    "namespace": "monitoring",
+    "feed": "falco"
+  },
+  "provenance": {
+    "unknown_is_not_real": true
+  }
+}
