@@ -51,21 +51,66 @@ def file_lock(path, timeout=3):
         path.unlink()
 
 
+MAX_RECORD_BYTES = 262144
+MAX_LOG_BYTES = 16 * 1024 * 1024
+
+
+class StorageLimitError(OSError):
+    """Evidence is unavailable, not empty, when a configured bound is exceeded."""
+
+
+def bounded_lines(path):
+    """Bound allocations and work. Never silently drop corrupt or oversized data."""
+    with Path(path).open('rb') as handle:
+        if os.fstat(handle.fileno()).st_size > MAX_LOG_BYTES:
+            raise StorageLimitError('JSONL size limit exceeded; archive evidence manually before continuing')
+        total = 0
+        while True:
+            line = handle.readline(MAX_RECORD_BYTES + 1)
+            if not line:
+                break
+            total += len(line)
+            if len(line) > MAX_RECORD_BYTES:
+                raise StorageLimitError('oversized JSONL record')
+            if total > MAX_LOG_BYTES:
+                raise StorageLimitError('JSONL read budget exceeded')
+            yield line.decode('utf-8')
+
+
+def encoded_record(record):
+    if not isinstance(record, dict):
+        raise ValueError('JSONL record must be an object')
+    encoded = (canonical(record) + '\n').encode('utf-8')
+    if len(encoded) > MAX_RECORD_BYTES:
+        raise StorageLimitError('oversized JSONL record')
+    return encoded
+
+
+def write_record(path, record):
+    """Caller holds writer lock. No rotation/deletion or partial oversized write."""
+    encoded = encoded_record(record)
+    with Path(path).open('ab') as handle:
+        if os.fstat(handle.fileno()).st_size + len(encoded) > MAX_LOG_BYTES:
+            raise StorageLimitError('JSONL size limit reached; no evidence deleted')
+        handle.write(encoded)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
 def read_jsonl(path, limit=200):
     from collections import deque
     path = Path(path)
     if not path.exists():
         return []
+    if not isinstance(limit, int) or not 1 <= limit <= 10000:
+        raise ValueError('record limit must be 1 to 10000')
     result = deque(maxlen=limit)
-    with path.open(encoding='utf-8') as handle:
-        for line in handle:
-            if len(line) > 262144:
-                raise ValueError('oversized JSONL record')
-            if line.strip():
-                value = json.loads(line)
-                if not isinstance(value, dict):
-                    raise ValueError('JSONL record must be an object')
-                result.append(value)
+    for line in bounded_lines(path):
+        if line.strip():
+            value = json.loads(line)
+            if not isinstance(value, dict):
+                raise ValueError('JSONL record must be an object')
+            result.append(value)
     return list(result)
 
 
@@ -73,10 +118,7 @@ def append_jsonl(path, record):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(path):
-        with path.open('a', encoding='utf-8') as handle:
-            handle.write(canonical(record) + '\n')
-            handle.flush()
-            os.fsync(handle.fileno())
+        write_record(path, record)
 
 
 class Audit:
@@ -87,8 +129,8 @@ class Audit:
         previous = '0' * 64
         count = 0
         if self.path.exists():
-            with self.path.open(encoding='utf-8') as handle:
-                for line in handle:
+            try:
+                for line in bounded_lines(self.path):
                     try:
                         row = json.loads(line)
                         claimed = row.pop('hash')
@@ -96,8 +138,10 @@ class Audit:
                             return {'valid': False, 'failed_record': count + 1}
                         previous = claimed
                         count += 1
-                    except (ValueError, KeyError, TypeError):
+                    except (ValueError, KeyError, TypeError, AttributeError):
                         return {'valid': False, 'failed_record': count + 1}
+            except (StorageLimitError, UnicodeError) as exc:
+                return {'valid': False, 'failed_record': count + 1, 'error': str(exc)}
         return {'valid': expected_head is None or previous == expected_head,
                 'records': count, 'head': previous,
                 'checkpoint_verified': expected_head is not None,
@@ -113,10 +157,7 @@ class Audit:
                    'action': action, 'result': result,
                    'previous_hash': checked['head']}
             row['hash'] = digest(row)
-            with self.path.open('a', encoding='utf-8') as handle:
-                handle.write(canonical(row) + '\n')
-                handle.flush()
-                os.fsync(handle.fileno())
+            write_record(self.path, row)
             return row
 
 
