@@ -248,14 +248,52 @@ class TestReplacementVerification(unittest.TestCase):
         self.assertIn('retired', detail)
         run.assert_not_called()
 
+    def _test_bash(self):
+        import shutil
+        import sys
+        from pathlib import Path
+        bash = shutil.which('bash')
+        if sys.platform == 'win32':
+            # Windows PATH can select the WSL launcher, not this Git Bash.
+            git = shutil.which('git')
+            candidates = [] if not git else [
+                root / suffix for root in Path(git).parents
+                for suffix in ('bin/bash.exe', 'usr/bin/bash.exe')
+            ]
+            bash = next((str(p) for p in candidates if p.is_file()), None)
+            self.assertIsNotNone(bash, 'Git for Windows bash.exe not found beside git.exe')
+        elif not bash:
+            self.skipTest('bash unavailable; historical shell-demo guard not executed')
+        return bash
+
     def test_legacy_demo_stops_before_any_command(self):
         import subprocess
         import shutil
-        if not shutil.which('bash'):
-            self.skipTest('bash unavailable; historical shell-demo guard not executed')
-        result = subprocess.run(['bash', 'scripts/demo-automated-response.sh', '--dry-run'], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 4)
+        import sys
+        from pathlib import Path
+        bash = self._test_bash()
+        result = subprocess.run([bash, 'scripts/demo-automated-response.sh', '--dry-run'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 4, f'bash={bash!r}; stderr={result.stderr!r}; stdout={result.stdout!r}')
         self.assertIn('no commands executed', result.stderr)
+
+    def test_retired_demo_contains_no_cluster_or_attack_body(self):
+        from pathlib import Path
+        script = Path('scripts/demo-automated-response.sh').read_text()
+        self.assertNotIn('kubectl', script)
+        self.assertNotIn('curl', script)
+        self.assertNotIn('response.py', script)
+        self.assertEqual(len(script.splitlines()), 3)
+
+    def test_retired_guard_remains_safe_with_windows_line_endings(self):
+        import shutil
+        import subprocess
+        from pathlib import Path
+        bash = self._test_bash()
+        script = Path('scripts/demo-automated-response.sh').read_text()
+        # Pass exact CRLF bytes to bash, rather than Python's newline conversion.
+        result = subprocess.run([bash], input=script.replace('\n', '\r\n').encode(), capture_output=True)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn(b'no commands executed', result.stderr)
 
 
 class TestAlertReading(unittest.TestCase):
