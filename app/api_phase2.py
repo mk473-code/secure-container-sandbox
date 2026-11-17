@@ -27,6 +27,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from monitoring import audit, investigation  # noqa: E402
+from app import rbac  # noqa: E402
 from security import k8s_posture  # noqa: E402
 
 # Overridable locations (tests point these at temp directories).
@@ -38,6 +39,9 @@ SUPPLY_CHAIN_SUMMARY = (PROJECT_ROOT / "security" / "reports"
 ANALYSIS_LOG = PROJECT_ROOT / "monitoring" / "analysis" / "analysis-log.jsonl"
 THREAT_INTEL_MATCHES = (PROJECT_ROOT / "monitoring" / "threatintel"
                         / "matches.jsonl")
+# RBAC config path (overridable in tests). Disabled by default.
+RBAC_CONFIG = rbac.DEFAULT_CONFIG
+
 
 # Must match monitoring/response.py's default freshness window; the live
 # status reuses the detector's own parsing so both halves agree.
@@ -50,6 +54,16 @@ COLLECTOR_HEARTBEAT = (PROJECT_ROOT / "monitoring" / "alerts"
                        / "collector-heartbeat.json")
 
 phase2_bp = Blueprint("phase2", __name__, url_prefix="/api/phase2")
+
+@phase2_bp.before_request
+def _enforce_rbac():
+    from flask import request
+    denied = rbac.check_request(rbac.RbacConfig(RBAC_CONFIG),
+                                request.headers)
+    if denied is not None:
+        status, body = denied
+        return jsonify(body), status
+    return None
 
 
 def _freshness(alerts: list[dict]) -> dict:
