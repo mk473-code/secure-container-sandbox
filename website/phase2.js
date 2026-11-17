@@ -95,6 +95,32 @@
             }
         });
     }
+    function renderReports(value, label) {
+        el("h4", label, artifacts);
+        el("p", value.source_scope + ". " + value.record_window + ". Fetched " + value.fetched_at + ".", artifacts);
+        value.records.slice().reverse().forEach(function (row, index) {
+            var card = el("div", null, artifacts); card.className = "p2-record";
+            el("strong", label + " retained report " + (index + 1) + " | " + (row.result || "static findings"), card);
+            el("p", "Recorded at: " + (row.time || "unknown") + " | Mode: " + (row.mode || "unknown") + " | Target: " + (row.target || "not recorded"), card);
+            if (Array.isArray(row.vulnerabilities)) {
+                el("p", "Vulnerabilities: " + row.vulnerabilities.length + " | Secrets detected: " + (row.secret_count == null ? "unknown" : row.secret_count) +
+                    " | Failed configuration checks: " + (row.misconfiguration_count == null ? "unknown" : row.misconfiguration_count), card);
+            }
+            if (row.sbom) {
+                el("p", "SBOM format: " + (row.sbom.bomFormat || "unknown") + " | Components: " +
+                    (Array.isArray(row.sbom.components) ? row.sbom.components.length : "not recorded") + ". Generation is not a vulnerability pass.", card);
+            }
+            if (Array.isArray(row.violations)) { el("p", "Static policy findings: " + row.violations.length + ". Not live enforcement proof.", card); }
+            var inspectReport = el("button", "Inspect " + label + " report " + (index + 1), card);
+            inspectReport.onclick = function () {
+                // Data is text only, never HTML. Bound the visible projection;
+                // original retained file remains the evidence source.
+                var text = JSON.stringify(row, null, 2);
+                detail.textContent = text.length > 60000 ? text.slice(0, 60000) + "\n[Display truncated at 60000 characters. Review original local report.]" : text;
+                status.textContent = "Retained report only. No scan or cluster query triggered; timestamps/source may be unknown.";
+            };
+        });
+    }
     function load() {
         if (!token || busy || document.hidden) { return; }
         busy = true; status.textContent = "Loading authenticated records...";
@@ -113,6 +139,7 @@
                 ". " + (values[4].verification.limitation || "Investigate corruption."), advisory);
             el("p", values[5].available ? "Retained supply-chain reports: " + values[5].records.length + ". Historical, not a new scan." : "Supply chain: no retained scan/SBOM evidence. Not assessed.", artifacts);
             el("p", values[6].available ? "Retained posture reports: " + values[6].records.length + ". Static analysis only." : "Kubernetes posture: no retained audit evidence. Not assessed.", artifacts);
+            renderReports(values[5], "Supply chain"); renderReports(values[6], "Kubernetes posture");
             el("p", "Network-policy enforcement remains unverified.", artifacts);
             saveNote.disabled = overview.role !== "admin";
             status.textContent = "Last fetched " + new Date().toLocaleString() + ". Historical retained records. Refresh interval: 30 seconds while visible.";
