@@ -177,7 +177,7 @@ def main():
             return_code = 0
         else:
             state = json.loads((work / 'state.json').read_text())
-            releases = json.loads(p.read(p.HELM + ['list', '--all', '--filter', '^falco$', '-o', 'json']))
+            releases = json.loads(p.read(p.HELM + ['list', '--filter', '^falco$', '-o', 'json']))
             if len(releases) != 1 or any(str(releases[0].get(k)) != str(state['release'].get(k)) for k in ('revision', 'chart', 'app_version', 'status')):
                 raise ValueError('release changed after preparation')
             if current_manifest() != before.strip():
