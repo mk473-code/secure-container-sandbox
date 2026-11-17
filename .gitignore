@@ -75,3 +75,7 @@ monitoring/aws/.secrets/
 # Phase 7: API access logs (generated artifacts, never committed)
 logs/
 
+
+
+# Phase 8: RBAC token config (never committed - local operator secret)
+monitoring/rbac-config.json
