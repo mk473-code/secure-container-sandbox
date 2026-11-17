@@ -44,6 +44,10 @@ with tempfile.TemporaryDirectory() as root:
             page.get_by_text('Read-only consistency report.', exact=False).wait_for()
             assert 'insufficient_claim_evidence' in page.locator('.p2-detail').inner_text()
             assert not errors, errors
+            page.get_by_role('button', name='Inspect local notification plans', exact=True).click()
+            page.get_by_text('Local outbox only. No recipient', exact=False).wait_for()
+            assert '"transport_implemented": false' in page.locator('.p2-detail').inner_text()
+            assert not errors, errors
             page.get_by_role('button', name='Disconnect', exact=True).click()
             assert page.get_by_text('Disconnected; token discarded.').count() == 1
             browser.close()
