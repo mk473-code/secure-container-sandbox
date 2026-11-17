@@ -30,7 +30,7 @@ been exercised on Windows, a live cluster, a registry or AWS.
 | Kubernetes security | Static object/RBAC/exposure audit and opt-in isolated-worker NetworkPolicy | Admission policy implementation, unauthorized-deployment watch, CNI packet probes, cluster-wide contextual posture |
 | Runtime detection | Existing Falco rules retained; normalized fresh worker and dedup | New kernel detections for privilege/network/config changes, trusted UID/container enrichment and verified collector integration |
 | Incident response | Opt-in deterministic fail-closed engine, timeout/failure evidence, recovery checks | Real scope-limited response test, operator rollback tooling, crash reconciliation and retired responder operational migration |
-| Investigation intelligence | Event/incident evidence, notes/lifecycle, JSON/CSV/PDF, deterministic advisory, coverage labels, IOC import/match | Rich timelines/correlation UI, collector-populated IP/hash evidence, vulnerability/SBOM integration into risk, periodic reports |
+| Investigation intelligence | Event/incident evidence, notes/lifecycle, JSON/CSV/PDF, deterministic advisory, coverage labels, IOC import/match | Rich timelines/correlation UI, collector-populated IP/hash evidence, SBOM relationship analysis, freshness-aware coverage, periodic reports |
 | Hybrid cloud | Existing S3/CloudWatch code retained; optional explicit health/archive with confirmation/retry | Verified AWS operation, authenticated sync status persistence, scheduling, integration of new audit archives with CloudWatch |
 | Operations dashboard | Original seven cards and authenticated investigation, filters, evidence, honest status, refresh, exports | Full supply-chain/SBOM/posture drill-down, security settings, notifications, resource/latency/trend views |
 
@@ -45,7 +45,9 @@ been exercised on Windows, a live cluster, a registry or AWS.
 - Admin/analyst bearer access, nonpersistent browser tokens, bounds and process-local
   limits work. Individual users, production sessions, SSO and legacy API auth do not.
 - Risk is explainable and empty evidence is unscored. It is not a full scoring model
-  for all requested workload importance, vulnerability and policy inputs.
+  for all requested workload-importance and live-state inputs. Latest identified
+  retained vulnerability/posture evidence now contributes, without double-counting
+  repeated scans or treating a later scanner error as a clean result.
 - Analytics cover available severities/counts/results/durations. Genuine detection,
   recovery, false-positive/negative and resource metrics are absent. No inferred
   timestamps or made-up accuracy are substituted.
