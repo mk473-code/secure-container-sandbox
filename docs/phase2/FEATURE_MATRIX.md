@@ -9,7 +9,7 @@
 | Audit | Hash chain, verification, separate-head support, tests for edit/tail deletion | Not WORM; tail removal needs independently retained head |
 | Supply chain | Trivy source/image/SBOM adapters, secret-output suppression, fail-unavailable, Dockerfile heuristic, Cosign verify adapter | No real scan/signature executed here; signing/provenance generation not implemented |
 | Kubernetes | Static policy audit, opt-in dedicated-worker NetworkPolicy, original security contexts retained | No CNI/admission install; permitted and denied probes pending |
-| Investigation intelligence | Explainable factors, severity/results, mean measured response duration when present, conservative ATT&CK mappings | No false accuracy/detection/recovery timing claims; no full SIEM |
+| Investigation intelligence | Explainable runtime/retained-scan/static-posture factors, severity/results, mean measured response duration when present, conservative ATT&CK mappings | No false accuracy/detection/recovery timing claims; no full SIEM |
 | AI | Existing advisory Ollama layer retained; new deterministic summaries work offline | No model execution or new root-cause automation verified |
 | Cloud | Existing S3/CloudWatch retained; additive configuration/health/archive functions with safe defaults and confirmation | No AWS calls/credentials/resources used; schedules disabled |
 | Dashboard | Additive auth console, filter/search, honest history states, 30s visible refresh, evidence, notes, exports, responsive styling | Supply-chain/posture retained-report status and PDF exports implemented; richer investigation views and notifications remain open |
