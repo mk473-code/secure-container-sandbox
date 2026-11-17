@@ -202,13 +202,13 @@ def module_status():
         {"id": 1, "name": "Containerization",
          "status": "implemented" if _exists("Dockerfile") and
                    _exists("app", "app.py") else "missing",
-         "runtime_verified": True},
+         "runtime_verified": None},
         {"id": 2, "name": "Vulnerability Shield",
          "status": "implemented" if _exists("security", "gate.py") else
                    "missing",
          "scan_report_available": _exists("security", "reports",
                                           "vulnerability-report.json"),
-         "runtime_verified": True},
+         "runtime_verified": None},
         {"id": 3, "name": "Secure Sandbox",
          "status": "implemented" if _exists("k8s", "deployment.yaml") and
                    _exists("k8s", "namespace.yaml") and
@@ -332,8 +332,12 @@ def get_sandbox_status(kubectl_timeout=10):
         value = _resolve_path(deploy, dotted)
         if name == "capabilitiesDropAll":
             checks[name] = value == ["ALL"]
+        elif name == "allowPrivilegeEscalation":
+            checks[name] = value is False
+        elif name == "seccompProfile":
+            checks[name] = value == "RuntimeDefault"
         else:
-            checks[name] = bool(value)
+            checks[name] = value is True
     status["security_controls"] = checks
     status["resources"] = {
         "requests": container.get("resources", {}).get("requests", {}),
