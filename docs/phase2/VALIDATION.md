@@ -1,0 +1,25 @@
+# Measured validation, 2026-11-17
+
+Environment: isolated Linux, Python 3.10, Flask 3.0.3; not the user's Windows laptop.
+
+- Initial full suite: 145 tests, one Docker class setup error (execution denied).
+- Applicable suite after Phase 2: **194 tests passed**.
+- Six existing Docker integration tests excluded explicitly; no parked failures investigated.
+- Existing frontend static checks: passed.
+- JavaScript syntax check (`node --check website/phase2.js`): passed.
+- Actual Flask + Chromium UI smoke: authenticated empty-state overview, API fetches,
+  desktop 1360px and mobile 390px screenshots; no horizontal overflow.
+- Four synthetic policy scenarios: expected dry-run/observation/rejection outcomes.
+  These are clearly labeled synthetic and are not genuine Falco evidence.
+- Local in-process benchmark: 100 sequential empty-state overview requests, median
+  0.617 ms, p95 0.714 ms, ~0.066 CPU seconds, 374405 peak Python allocated bytes.
+  These values exclude a real network, process RSS, cluster/scan latency and laptop load.
+  See benchmark-local.json for exact run output and conditions.
+
+Not run: real Docker build, real Trivy image/source scan, live Kind/Falco, genuine
+incident recovery, real NetworkPolicy probes, Windows PowerShell, actual image
+signature verification, AWS connectivity/upload, end-to-end detection latency,
+false-positive/false-negative rates or 8GB-laptop memory evaluation.
+
+Do not interpret unexecuted tests as passing. No deployment or cloud resource was
+created. Remote GitHub branch/commit status is tracked separately from local work.
