@@ -258,6 +258,22 @@ workload importance, real network/detection effectiveness and source freshness s
 need separate evidence. Empty findings are not a security guarantee. Collector
 IP/hash enrichment and richer cross-event root-cause analysis remain open.
 
+## Retained investigation and metrics
+
+Incident detail includes an exact-event-ID timeline of retained event, incident,
+note and audit entries, ordered by parsed UTC timestamp with unknown times last.
+Latest recorded lifecycle comes only from timestamped operator notes, not inferred
+recovery. Matching IDs/order are not proof of causality or current workload health.
+
+`/api/v2/analytics` and the console's retained-metrics button expose UTC daily
+counts, workload-UID groups, non-dry-run response outcome fractions/sample sizes
+and finite measured response durations. Unresolved identities are labeled, never
+correlated by pod name alone. Paired event/receipt timestamps give event-to-intake
+delay, NOT kernel detection latency. Negative/missing/invalid pairs are unusable,
+not zero. Dry runs/observations do not inflate response success. False-positive
+and false-negative rates remain unknown without labeled evaluation populations.
+All results cover the retained API record window, not complete lifetime history.
+
 ## API summary
 
 JSON, CSV and bounded text-only PDF evidence exports are implemented. PDF output
@@ -274,6 +290,7 @@ Admin: `SCS_ADMIN_TOKEN`; analyst reads: `SCS_ANALYST_TOKEN`.
 | GET | /incidents/{event_id} | Incident, related event evidence and notes |
 | POST | /incidents/{event_id}/notes | Admin-only note/lifecycle state, audited |
 | GET | /audit?head= | Records and chain/checkpoint verification |
+| GET | /analytics | Retained UTC trends, sample sizes and measured intake/response metrics |
 | GET | /notifications | Local plans/unresolved claims; no transport or sends |
 | GET | /reconciliation | Read-only claim/evidence review; no retries |
 | GET | /analysis | Deterministic advisory-only investigation summary |
