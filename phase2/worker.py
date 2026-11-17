@@ -19,7 +19,14 @@ from phase2.storage import append_jsonl, data_root, utcnow, Claims
 def consume(stream, engine, enforce=False):
     totals = {'processed': 0, 'rejected': 0, 'duplicates': 0}
     intake_claims = Claims(engine.root / 'intake')
-    for line in stream:
+    while True:
+        line = stream.readline(262145)
+        if not line:
+            break
+        if len(line) > 262144:
+            totals['rejected'] += 1
+            print('Rejected: oversized input; stream stopped without parsing its remainder', file=sys.stderr, flush=True)
+            break
         if not line.strip():
             continue
         try:
@@ -35,6 +42,7 @@ def consume(stream, engine, enforce=False):
                 continue
             append_jsonl(engine.root / 'events.jsonl', event)
             result = engine.process(raw, enforce=enforce)
+            intake_claims.finish(event['event_id'], result['result'])
             totals['processed'] += 1
             totals['duplicates'] += result['result'] == 'duplicate_ignored'
             print(json.dumps(result), flush=True)
