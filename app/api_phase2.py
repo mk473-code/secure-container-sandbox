@@ -26,12 +26,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from monitoring import audit, investigation  # noqa: E402
+from monitoring import audit, case_lifecycle, investigation  # noqa: E402
 from app import rbac  # noqa: E402
 from security import k8s_posture  # noqa: E402
 
 # Overridable locations (tests point these at temp directories).
 INCIDENT_LOG = PROJECT_ROOT / "monitoring" / "incidents" / "incident-log.jsonl"
+CASES_DIR = PROJECT_ROOT / "monitoring" / "cases"
 ALERT_LOG = PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl"
 K8S_DIR = PROJECT_ROOT / "k8s"
 SUPPLY_CHAIN_SUMMARY = (PROJECT_ROOT / "security" / "reports"
@@ -219,6 +220,7 @@ def investigation_report():
     alerts = investigation.load_jsonl(ALERT_LOG)
     report = investigation.build_report(incidents[-MAX_CASES:], alerts,
                                         INCIDENT_LOG)
+    report = case_lifecycle.attach_lifecycle(report, CASES_DIR)
     report["cases_capped_at"] = MAX_CASES
     return jsonify(report), 200
 
