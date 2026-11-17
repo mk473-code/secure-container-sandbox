@@ -12,7 +12,7 @@ import subprocess
 import time
 
 from phase2.events import normalize, validate_fresh
-from phase2.storage import Audit, Claims, append_jsonl, utcnow
+from phase2.storage import Audit, Claims, append_jsonl, utcnow, file_lock, digest
 
 
 class Kubectl:
@@ -34,8 +34,12 @@ class Kubectl:
     def pods(self, namespace):
         return json.loads(self.run(['-n', namespace, 'get', 'pods', '-o', 'json']))['items']
 
-    def scale(self, namespace, deployment, replicas):
-        self.run(['-n', namespace, 'scale', 'deployment', deployment, '--replicas='+str(replicas)])
+    def scale(self, namespace, deployment, replicas, resource_version, current_replicas):
+        if not resource_version:
+            raise ValueError('deployment_resource_version_required')
+        self.run(['-n', namespace, 'scale', 'deployment', deployment,
+                  '--replicas='+str(replicas), '--resource-version='+resource_version,
+                  '--current-replicas='+str(current_replicas)])
 
 
 def owner(obj, kind):
@@ -50,7 +54,7 @@ def verify_controls(deployment):
     spec = deployment.get('spec', {}).get('template', {}).get('spec', {})
     pod_sc = spec.get('securityContext', {})
     issues = []
-    if pod_sc.get('runAsNonRoot') is not True:
+    if pod_sc.get('runAsNonRoot') is not True or pod_sc.get('runAsUser') == 0:
         issues.append('runAsNonRoot')
     if pod_sc.get('seccompProfile', {}).get('type') != 'RuntimeDefault':
         issues.append('seccompProfile')
@@ -61,8 +65,10 @@ def verify_controls(deployment):
     containers = spec.get('containers', [])
     if not containers:
         issues.append('no containers')
-    for c in containers + spec.get('initContainers', []):
+    for c in containers + spec.get('initContainers', []) + spec.get('ephemeralContainers', []):
         sc = c.get('securityContext', {})
+        if sc.get('runAsNonRoot') is False or sc.get('runAsUser') == 0:
+            issues.append(c.get('name', '?') + ':root_override')
         if sc.get('allowPrivilegeEscalation') is not False or sc.get('privileged', False):
             issues.append(c.get('name', '?') + ':privilege')
         if sc.get('readOnlyRootFilesystem') is not True:
@@ -110,6 +116,9 @@ class Engine:
         if dep['spec'].get('replicas') != 1:
             raise ValueError('response_requires_single_replica')
         verify_controls(dep)
+        verify_controls({'spec': {'template': {'spec': pod.get('spec', {})}}})
+        if pod['metadata'].get('deletionTimestamp') is not None:
+            raise ValueError('target_pod_is_terminating')
         containers = dep['spec']['template']['spec']['containers']
         target = [c for c in containers if c['name'] == w['container']]
         if len(target) != 1 or event.get('container') != w['container']:
@@ -117,9 +126,24 @@ class Engine:
         if self.policy.get('require_digest_for_enforcement', True):
             if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}', target[0]['image']):
                 raise ValueError('deployment_image_must_be_digest_pinned')
+        actual = [c for c in pod.get('spec', {}).get('containers', []) if c.get('name') == w['container']]
+        if len(actual) != 1 or actual[0].get('image') != target[0]['image']:
+            raise ValueError('actual_pod_image_mismatch')
+        if not dep['metadata'].get('resourceVersion'):
+            raise ValueError('deployment_resource_version_required')
         return w, pod, dep, rs_ref['uid']
 
     def process(self, raw, enforce=False):
+        if not enforce:
+            return self._process(raw, False)
+        event = normalize(raw)
+        # One writer per namespace across processes. Never steal an abandoned
+        # lock: a prior response may already have changed cluster state.
+        key = digest({'namespace': event['namespace']})
+        with file_lock(self.root / ('response-' + key), timeout=3):
+            return self._process(raw, True)
+
+    def _process(self, raw, enforce=False):
         started = time.monotonic()
         event = normalize(raw)
         validate_fresh(event, max_age=self.policy.get('max_event_age_seconds', 120),
@@ -150,7 +174,10 @@ class Engine:
             record['deployment_uid'] = dep['metadata']['uid']
             self.audit.append('response', 'local-policy-engine', w, 'begin', 'processing', event['event_id'])
             try:
-                self.cluster.scale(w['namespace'], w['deployment'], 0)
+                validate_fresh(event, max_age=self.policy.get('max_event_age_seconds', 120),
+                               future_skew=self.policy.get('future_skew_seconds', 10))
+                self.cluster.scale(w['namespace'], w['deployment'], 0,
+                                   dep['metadata']['resourceVersion'], 1)
                 record['steps'].append({'action': 'scale_to_zero', 'time': utcnow()})
                 deadline = time.monotonic() + 60
                 while any(owner_uid(p) == rs_uid for p in self.cluster.pods(w['namespace'])):
@@ -161,9 +188,11 @@ class Engine:
                 # ownership while the action was in progress.
                 stopped = self.cluster.get('deployment', w['deployment'], w['namespace'])
                 if (stopped['metadata']['uid'] != dep['metadata']['uid'] or
-                        stopped['spec']['template'] != dep['spec']['template']):
+                        stopped['spec']['template'] != dep['spec']['template'] or
+                        stopped['spec'].get('replicas') != 0):
                     raise ValueError('deployment_changed_during_response')
-                self.cluster.scale(w['namespace'], w['deployment'], 1)
+                self.cluster.scale(w['namespace'], w['deployment'], 1,
+                                   stopped['metadata'].get('resourceVersion'), 0)
                 self.cluster.run(['-n', w['namespace'], 'rollout', 'status',
                                   'deployment/'+w['deployment'], '--timeout=120s'], timeout=130)
                 new_dep = self.cluster.get('deployment', w['deployment'], w['namespace'])
@@ -178,6 +207,11 @@ class Engine:
                                       for c in p.get('status', {}).get('conditions', []))]
                 if len(candidates) != 1:
                     raise ValueError('fresh_ready_replacement_not_proven')
+                verify_controls({'spec': {'template': {'spec': candidates[0].get('spec', {})}}})
+                expected_images = {c['name']: c['image'] for c in dep['spec']['template']['spec']['containers']}
+                actual_images = {c['name']: c['image'] for c in candidates[0].get('spec', {}).get('containers', [])}
+                if actual_images != expected_images:
+                    raise ValueError('replacement_pod_images_changed')
                 # Direct pod health proxy avoids accidentally checking the old
                 # service backend or an unrelated localhost Flask process.
                 health = self.cluster.run(['get', '--raw', '/api/v1/namespaces/'+w['namespace']+
