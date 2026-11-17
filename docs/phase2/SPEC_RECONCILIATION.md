@@ -13,7 +13,8 @@ been exercised on Windows, a live cluster, a registry or AWS.
 - Explicit-context response verifies ownership UIDs, allowlist, controls and pinned
   image, serializes namespace responses and uses conditional scaling. Recovery
   verifies template stability, fresh pod identity, actual pod controls and health.
-- Actual Falco collection/enrichment and genuine recovery remain unverified.
+- Exact full-container-ID read-only enrichment is implemented/tested; actual Falco
+  output compatibility and genuine recovery remain unverified.
 - The Phase 1 responder preserves historical APIs and dry-run output, but live
   enforcement is now unconditionally disabled with a recorded migration result.
   Its low-level kubectl boundary is retired too. The old replay demo exits before
@@ -28,7 +29,7 @@ been exercised on Windows, a live cluster, a registry or AWS.
 | Development / supply chain | Trivy source, dependency/secret/misconfiguration/image/CycloneDX adapters; policy verdicts; Dockerfile heuristic; Cosign verify function | Real tool runs, semantic SAST, image signing, provenance generation, registry verification and reproducible release pipeline |
 | Container security | Deployment/actual-pod hardening checks, retained configuration, image policy | Actual Docker image/runtime audit, resource monitoring, measured filesystem/capability enforcement |
 | Kubernetes security | Static object/RBAC/exposure audit and opt-in isolated-worker NetworkPolicy | Admission policy implementation, unauthorized-deployment watch, CNI packet probes, cluster-wide contextual posture |
-| Runtime detection | Existing Falco rules retained; normalized fresh worker and dedup | New kernel detections for privilege/network/config changes, trusted UID/container enrichment and verified collector integration |
+| Runtime detection | Existing Falco rules retained; normalized fresh worker and dedup | New kernel detections for privilege/network/config changes, verified live collector integration and additional output-field support |
 | Incident response | Opt-in deterministic fail-closed engine, timeout/failure evidence, recovery checks | Real scope-limited response test, operator rollback tooling, crash reconciliation and retired responder operational migration |
 | Investigation intelligence | Event/incident evidence, notes/lifecycle, JSON/CSV/PDF, deterministic advisory, coverage labels, IOC import/match | Rich timelines/correlation UI, collector-populated IP/hash evidence, SBOM relationship analysis, freshness-aware coverage, periodic reports |
 | Hybrid cloud | Existing S3/CloudWatch code retained; optional explicit health/archive with confirmation/retry | Verified AWS operation, authenticated sync status persistence, scheduling, integration of new audit archives with CloudWatch |
