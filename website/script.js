@@ -830,6 +830,14 @@ function renderPhase2() {
         html += phase2Card("Kubernetes posture", "unavailable", "no manifests provided");
     }
 
+    var analysis = d.analysis;
+    if (analysis && !analysis.error && analysis.available) {
+        html += phase2Card("AI analysis", (analysis.records || 0) + " record(s)",
+            "advisory only, chain " + (analysis.chain_ok ? "intact" : "BROKEN"));
+    } else {
+        html += phase2Card("AI analysis", "not run", "advisory layer, no records yet");
+    }
+
     var supply = d.supply;
     if (supply && !supply.error) {
         html += phase2Card("Supply-chain gate", esc(supply.verdict || "unknown"),
@@ -869,11 +877,12 @@ function refreshPhase2() {
         fetchEndpoint("/api/phase2/audit", "audit"),
         fetchEndpoint("/api/phase2/posture", "posture"),
         fetchEndpoint("/api/phase2/supply-chain", "supply"),
-        fetchEndpoint("/api/phase2/investigation", "investigation")
+        fetchEndpoint("/api/phase2/investigation", "investigation"),
+        fetchEndpoint("/api/phase2/analysis", "analysis")
     ];
     /* fetchEndpoint writes into shared `data`; mirror keys onto window.phase2 */
     return Promise.all(jobs).then(function () {
-        ["live", "audit", "posture", "supply", "investigation"].forEach(function (k) {
+        ["live", "audit", "posture", "supply", "investigation", "analysis"].forEach(function (k) {
             d[k] = data[k];
         });
         renderPhase2();
