@@ -76,6 +76,22 @@ class ApiTests(unittest.TestCase):
         self.assertFalse(result.json['transport_implemented'])
         self.assertEqual(result.json['external_sends'], 0)
 
+    def test_historical_analytics_auth_and_unknown_metrics(self):
+        self.assertEqual(self.client.get('/api/v2/analytics').status_code, 401)
+        result = self.client.get('/api/v2/analytics', headers=self.analyst)
+        self.assertEqual(result.status_code, 200)
+        self.assertIsNone(result.json['response_measurements']['success_fraction'])
+        self.assertIsNone(result.json['accuracy']['false_negative_rate'])
+
+    def test_incident_timeline_includes_matching_evidence_only(self):
+        eid = 'a' * 64
+        append_jsonl(self.root / 'events.jsonl', {'event_id': eid, 'time': '2026-11-17T00:00:00Z'})
+        append_jsonl(self.root / 'incidents.jsonl', {'event_id': eid, 'time': '2026-11-17T00:00:01Z'})
+        append_jsonl(self.root / 'notes.jsonl', {'event_id': eid, 'time': '2026-11-17T00:00:02Z', 'state': 'investigating'})
+        result = self.client.get('/api/v2/incidents/' + eid, headers=self.analyst)
+        self.assertEqual([r['kind'] for r in result.json['investigation']['timeline']], ['event', 'incident', 'note'])
+        self.assertEqual(result.json['investigation']['latest_recorded_lifecycle'], 'investigating')
+
     def test_admin_writes_only(self):
         r = self.client.post('/api/v2/threat-intelligence', headers=self.analyst, json=[])
         self.assertEqual(r.status_code, 403)
