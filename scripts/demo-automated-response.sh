@@ -15,6 +15,11 @@
 # Usage:
 #   ./scripts/demo-automated-response.sh [--dry-run]
 #
+# Historical demo replays logs and used an unsafe legacy response path.
+# Refuse BEFORE kubectl exec, even with --dry-run (which used to run attacks).
+echo "Retired historical demo: use docs/phase2/LIVE_VALIDATION.md; no commands executed." >&2
+exit 4
+
 set -uo pipefail
 
 MON_NS="monitoring"
