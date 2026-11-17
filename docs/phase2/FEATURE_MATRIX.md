@@ -13,6 +13,7 @@
 | AI | Existing advisory Ollama layer retained; new deterministic summaries work offline | No model execution or new root-cause automation verified |
 | Cloud | Existing S3/CloudWatch retained; additive configuration/health/archive functions with safe defaults and confirmation | No AWS calls/credentials/resources used; schedules disabled |
 | Dashboard | Additive auth console, filter/search, honest history states, 30s visible refresh, evidence, notes, exports, responsive styling | Supply-chain/posture retained-report status and PDF exports implemented; richer investigation views and notifications remain open |
+| Notifications | Disabled local rule evaluator/outbox, durable dedup, read-only inspection | No email/webhook transport, recipients or delivery; external sends always zero |
 | Access | Admin/analyst bearer tokens, no token persistence, input bounds, per-token process-local limits, no-store responses | No per-user sessions/SSO; legacy reads public, so local-only deployment |
 | Threat intelligence | Operator import of structured IP/SHA256, attribution, exact structured matches | No external feed, no network-indicator enrichment claimed |
 | Recovery | Allowlisted config backup, manifest+external hash verification, restore to new staging folder | No automatic cluster rollback or runtime evidence backup |
