@@ -52,7 +52,7 @@ def normalize(event):
            'namespace': event.get('namespace') or fields.get('k8s.ns.name'),
            'pod': event.get('pod') or fields.get('k8s.pod.name'),
            'pod_uid': event.get('pod_uid') or fields.get('k8s.pod.uid'),
-           'container_id': event.get('container_id') or fields.get('container.id'),
+           'container_id': event.get('container_id') or fields.get('container.full_id') or fields.get('container.id'),
            'container': event.get('container') if isinstance(event.get('container'), str) else fields.get('container.name'),
            'image': event.get('image') or fields.get('container.image.repository'),
            'output': redact_output(event.get('output', ''))}
