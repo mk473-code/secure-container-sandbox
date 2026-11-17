@@ -115,8 +115,25 @@ historical logs. Durable intake claims suppress duplicates across restarts.
 The stream must include `k8s.ns.name`, `k8s.pod.name`, `k8s.pod.uid`, container
 name and event timestamp, or the equivalent normalized keys. Existing Falco
 outputs may not provide these. Missing identity must be enriched by a trusted
-collector from the live cluster; do not infer/fabricate pod UIDs. This enrichment
-and genuine collection have **not** been validated here.
+collector from the live cluster; do not infer/fabricate pod UIDs. Optional read-only enrichment is now implemented, but genuine collection has
+**not** been validated here. `--enrich-from-cluster` requires the policy's exact
+context and full 64-hex container ID (`container_id` or `container.full_id`). It
+matches live running-container status exactly, checks pod/container lifetime and
+rejects all identity conflicts. Short 12-character IDs and pod names alone are
+never proof. It stores separate correlation evidence; it does not authenticate
+arbitrary JSON as Falco output. Only pipe the genuine collector stream.
+
+Enforcement itself also requires that full immutable container ID to match the
+current running container. Events for a restarted container are rejected even
+when the pod UID/name is unchanged. Use enrichment first in dry-run mode only:
+
+```text
+kubectl --context YOUR_EXISTING_CONTEXT -n monitoring logs -f YOUR_FALCO_POD -c falco --since=30s | python -m phase2.worker --enrich-from-cluster
+```
+
+This adds bounded read requests, no cluster mutations. Do not replay alert files.
+Missing full IDs remain a collector-output gap to resolve on the existing setup;
+no Falco installation or output changes were performed here.
 
 Live enforcement additionally requires `SCS_ENABLE_ENFORCEMENT=1` and `--enforce`.
 Do not enable it until the live checklist passes. The response engine needs a
