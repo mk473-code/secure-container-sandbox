@@ -1,0 +1,6 @@
+{
+  "allowed_namespaces": ["secure-container-sandbox", "monitoring", "kube-system"],
+  "allowed_images": ["secure-container-sandbox", "falcosecurity/falco", "kindest/", "registry.k8s.io/"],
+  "allowed_workloads": [],
+  "_comment": "Operator-owned allowlist for security/workload_guard.py. Images match exactly or as repo prefixes followed by : or @."
+}
