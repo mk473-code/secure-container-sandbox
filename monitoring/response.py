@@ -218,7 +218,7 @@ def is_duplicate_response(fingerprint: str, log_path: Path,
 
 def base_incident(alert: dict, scope: dict | None, action: str,
                   dry_run: bool) -> dict:
-    return {
+    incident = {
         "time": utc_now(),
         "event_rule": alert.get("rule"),
         "event_output": (alert.get("output") or "")[:300],
@@ -236,6 +236,11 @@ def base_incident(alert: dict, scope: dict | None, action: str,
         "rollback": None,
         "result": None,
     }
+    if alert.get("origin"):
+        # Provenance travels into the audited record: test-generated
+        # incidents are distinguishable from live Falco-driven ones.
+        incident["origin"] = alert["origin"]
+    return incident
 
 
 def record_step(incident: dict, step: str, status: str, detail: str = "") -> None:
