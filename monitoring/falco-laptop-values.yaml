@@ -1,5 +1,4 @@
-# Opt-in Falco-only recovery. Helm chart 9.2.2. No live response.
-# Two nodes: total sensor requests 1GiB RAM, limits 2GiB; measure actual use.
+# Opt-in pinned recovery only. Do not roll working sensors for unused-list cleanup.
 driver:
   kind: modern_ebpf
 tty: false
@@ -74,39 +73,59 @@ tolerations:
   operator: Exists
   effect: NoSchedule
 customRules:
-  sandbox-rules.yaml: "- list: sandbox_container_images\n  items:\n  - secure-container-sandbox\n\
-    - macro: sandbox_container\n  condition: (container and container.image.repository\
-    \ contains \"secure-container-sandbox\")\n- rule: Sandbox Shell Spawned\n  desc:\
-    \ Detect a shell being spawned inside the Secure Container Sandbox container.\n\
-    \  condition: 'sandbox_container and spawned_process and proc.name in (bash, sh,\
-    \ dash,\n    ash, zsh, fish, ksh, csh, tcsh)\n\n    '\n  output: Shell spawned\
-    \ inside sandbox container (user=%user.name proc=%proc.name\n    parent=%proc.pname\
-    \  container=%container.name image=%container.image.repository:%container.image.tag\n\
-    \    event_type=%evt.type) namespace=%k8s.ns.name pod=%k8s.pod.name pod_uid=%k8s.pod.uid\n\
-    \    container_id=%container.full_id\n  priority: CRITICAL\n  tags:\n  - sandbox\n\
-    \  - runtime\n  - shell\n- rule: Sandbox Sensitive File Access\n  desc: Detect\
-    \ an attempt to read sensitive files inside the sandbox container.\n  condition:\
-    \ 'sandbox_container and open_read and fd.name in (/etc/shadow, /etc/sudoers,\n\
-    \    /root/.ssh, /root/.bash_history)\n\n    '\n  output: Sensitive file opened\
-    \ for reading inside sandbox container (user=%user.name\n    proc=%proc.name file=%fd.name\
-    \ container=%container.name image=%container.image.repository:%container.image.tag)\n\
-    \    namespace=%k8s.ns.name pod=%k8s.pod.name pod_uid=%k8s.pod.uid container_id=%container.full_id\n\
-    \  priority: CRITICAL\n  tags:\n  - sandbox\n  - runtime\n  - sensitive-file\n\
-    - rule: Sandbox Package Manager Execution\n  desc: Detect package management activity\
-    \ inside the sandbox container.\n  condition: 'sandbox_container and spawned_process\
-    \ and proc.name in (apt, apt-get,\n    dpkg, yum, dnf, rpm, apk, pip, pip3)\n\n\
-    \    '\n  output: Package manager executed inside sandbox container (user=%user.name\
-    \ proc=%proc.name  container=%container.name\n    image=%container.image.repository:%container.image.tag)\
-    \ namespace=%k8s.ns.name\n    pod=%k8s.pod.name pod_uid=%k8s.pod.uid container_id=%container.full_id\n\
-    \  priority: WARNING\n  tags:\n  - sandbox\n  - runtime\n  - package-management\n\
-    - rule: Sandbox Unexpected Binary Execution\n  desc: Detect well-known attack\
-    \ or network tooling being executed inside the sandbox\n    container.\n  condition:\
-    \ 'sandbox_container and spawned_process and proc.name in (nc, ncat, netcat,\n\
-    \    socat, nmap, tcpdump, wget, curl, perl)\n\n    '\n  output: Unexpected tooling\
-    \ executed inside sandbox container (user=%user.name proc=%proc.name  container=%container.name\n\
-    \    image=%container.image.repository:%container.image.tag) namespace=%k8s.ns.name\n\
-    \    pod=%k8s.pod.name pod_uid=%k8s.pod.uid container_id=%container.full_id\n\
-    \  priority: WARNING\n  tags:\n  - sandbox\n  - runtime\n  - tooling\n"
+  sandbox-rules.yaml: |
+    - macro: sandbox_container
+      condition: (container and container.image.repository contains "secure-container-sandbox")
+    - rule: Sandbox Shell Spawned
+      desc: Detect a shell being spawned inside the Secure Container Sandbox container.
+      condition: |
+        sandbox_container and spawned_process and proc.name in (bash, sh, dash, ash, zsh, fish, ksh, csh, tcsh)
+      output: Shell spawned inside sandbox container (user=%user.name proc=%proc.name
+        parent=%proc.pname  container=%container.name image=%container.image.repository:%container.image.tag
+        event_type=%evt.type) namespace=%k8s.ns.name pod=%k8s.pod.name pod_uid=%k8s.pod.uid
+        container_id=%container.full_id
+      priority: CRITICAL
+      tags:
+      - sandbox
+      - runtime
+      - shell
+    - rule: Sandbox Sensitive File Access
+      desc: Detect an attempt to read sensitive files inside the sandbox container.
+      condition: |
+        sandbox_container and open_read and fd.name in (/etc/shadow, /etc/sudoers, /root/.ssh, /root/.bash_history)
+      output: Sensitive file opened for reading inside sandbox container (user=%user.name
+        proc=%proc.name file=%fd.name container=%container.name image=%container.image.repository:%container.image.tag)
+        namespace=%k8s.ns.name pod=%k8s.pod.name pod_uid=%k8s.pod.uid container_id=%container.full_id
+      priority: CRITICAL
+      tags:
+      - sandbox
+      - runtime
+      - sensitive-file
+    - rule: Sandbox Package Manager Execution
+      desc: Detect package management activity inside the sandbox container.
+      condition: |
+        sandbox_container and spawned_process and proc.name in (apt, apt-get, dpkg, yum, dnf, rpm, apk, pip, pip3)
+      output: Package manager executed inside sandbox container (user=%user.name proc=%proc.name  container=%container.name
+        image=%container.image.repository:%container.image.tag) namespace=%k8s.ns.name
+        pod=%k8s.pod.name pod_uid=%k8s.pod.uid container_id=%container.full_id
+      priority: WARNING
+      tags:
+      - sandbox
+      - runtime
+      - package-management
+    - rule: Sandbox Unexpected Binary Execution
+      desc: Detect well-known attack or network tooling being executed inside the sandbox
+        container.
+      condition: |
+        sandbox_container and spawned_process and proc.name in (nc, ncat, netcat, socat, nmap, tcpdump, wget, curl, perl)
+      output: Unexpected tooling executed inside sandbox container (user=%user.name proc=%proc.name  container=%container.name
+        image=%container.image.repository:%container.image.tag) namespace=%k8s.ns.name
+        pod=%k8s.pod.name pod_uid=%k8s.pod.uid container_id=%container.full_id
+      priority: WARNING
+      tags:
+      - sandbox
+      - runtime
+      - tooling
 serviceAccount:
   create: true
   annotations: {}
