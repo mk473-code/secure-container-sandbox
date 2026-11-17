@@ -10,22 +10,19 @@
  */
 
 var API_BASE = (function () {
-    /* Same-origin API access is preferred: when the dashboard is served by
-       the backend itself (either /dashboard or /website/ on the Flask port),
-       relative /api/* paths need no CORS. Any other host (e.g. a static
-       preview such as VS Code Live Server at http://127.0.0.1:5500/website/)
-       addresses the local backend origin explicitly. The backend's
-       SCS_CORS_ORIGINS allow-list plus its loopback development rule decide
-       which preview origins may call the API; no wildcard is ever used. */
-    try {
-        var loc = window.location;
-        if (loc && (loc.protocol === "http:" || loc.protocol === "https:") &&
-            (loc.hostname === "127.0.0.1" || loc.hostname === "localhost") &&
-            String(loc.port) === "5000") {
-            return ""; /* backend-served page: same origin as /api/* */
-        }
-    } catch (e) { /* non-browser context: keep the explicit default */ }
-    return "http://127.0.0.1:5000";
+    // Same-origin deployment is the default. Static previews use an explicit
+    // meta tag, never an implicit request to the viewer's localhost.
+    var configured = document.querySelector ? document.querySelector('meta[name="scs-api-origin"]') : null;
+    if (configured && configured.content) {
+        try {
+            var parsed = new URL(configured.content);
+            if (parsed.protocol === "https:" ||
+                (parsed.protocol === "http:" && ["localhost", "127.0.0.1"].indexOf(parsed.hostname) >= 0)) {
+                return parsed.origin;
+            }
+        } catch (ignore) { /* invalid configuration: same-origin */ }
+    }
+    return "";
 })();
 
 /* Shared data store — populated by async fetch calls. */
@@ -233,7 +230,7 @@ function renderModules() {
 function moduleLive1() {
     var rep = data.scanReport;
     var img = (rep && rep.report && rep.report.ArtifactName) || "secure-container-sandbox:v1";
-    return "Built image: <code>" + esc(img) + "</code> · hardened, non-root.";
+    return "Configured image/report: <code>" + esc(img) + "</code> · runtime image and non-root state require live verification.";
 }
 
 function moduleLive2() {
@@ -267,7 +264,7 @@ function moduleLive4() {
         return pill("No Log", "off") + ' <span class="live-muted">Falco alert log absent.</span>';
     }
     if (det.count === 0) {
-        return pill("Clear", "on") + ' <span class="live-muted">No detection events.</span>';
+        return pill("No retained events", "neutral") + ' <span class="live-muted">Monitoring effectiveness unverified.</span>';
     }
     return pill(det.count + " event(s)", "warn") + ' <span class="live-muted">Recent alerts.</span>';
 }
@@ -278,7 +275,7 @@ function moduleLive5() {
         return pill("No Log", "off") + ' <span class="live-muted">Incident audit log absent.</span>';
     }
     if (inc.count === 0) {
-        return pill("Clear", "on") + ' <span class="live-muted">No incidents recorded.</span>';
+        return pill("No retained incidents", "neutral") + ' <span class="live-muted">Not evidence of a clean workload.</span>';
     }
     return pill(inc.count + " incident(s)", "warn") + ' <span class="live-muted">Audit records.</span>';
 }
@@ -289,7 +286,7 @@ function moduleLive6() {
         return pill("Unavailable", "off");
     }
     return aws.configured
-        ? pill("Configured", "on") + ' <span class="live-muted">AWS archival ready.</span>'
+        ? pill("Configured", "on") + ' <span class="live-muted">Connectivity and sync unverified.</span>'
         : pill("Not Configured", "off") + ' <span class="live-muted">No AWS variables set.</span>';
 }
 
@@ -625,7 +622,7 @@ function renderAWS() {
         '<div class="aws-vars">' + varsHtml + "</div>" +
         '<div class="aws-detail">Archival sync runs only on the server via the authenticated admin path;the browser never performs AWS operations.</div>';
 
-    if (liveEl) { liveEl.innerHTML = pill("Configured", "on") + '<div class="aws-detail">AWS archival + CloudWatch mirror ready.</div>'; }
+    if (liveEl) { liveEl.innerHTML = pill("Configured", "on") + '<div class="aws-detail">Configuration present; connectivity and synchronization unverified.</div>'; }
     if (kpiEl) { kpiEl.textContent = "Configured"; }
 }
 /* ---- KPI + status grid + top-level orchestration ------------------- */
@@ -683,7 +680,7 @@ function renderStatusGrid(online) {
 
     var ai = data.aiAnalysis;
     var aiRecords = (ai && !ai.error && ai.records && ai.records.length) ? ai.records.length : 0;
-    grid.appendChild(makeRow("AI analysis", ai && !ai.error ? (aiRecords > 0 ? pill(aiRecords + " Records", "neutral") : pill("Available", "on")) : pill("Unavailable", "off")));
+    grid.appendChild(makeRow("AI analysis", ai && !ai.error ? (aiRecords > 0 ? pill(aiRecords + " Records", "neutral") : pill("No retained analysis", "neutral")) : pill("Unavailable", "off")));
 }
 
 function render() {
@@ -694,7 +691,7 @@ function render() {
     }
 
     setConnection(true);
-    showHint("Backend connected. Live results loaded. Use Refresh Status to fetch again.");
+    showHint("API connected. Status and retained records loaded; check each module for runtime evidence.");
 
     renderStatusGrid(true);
     renderModules();
@@ -738,18 +735,20 @@ function refreshAll() {
     disableRefresh();
     showHint("Refreshing — contacting backend…");
 
-    fetchConfig();
-    fetchEndpoint("/api/health", "health");
-    fetchEndpoint("/api/modules", "modules");
-    fetchEndpoint("/api/sandbox", "sandbox");
-    fetchEndpoint("/api/detections", "detections");
-    fetchEndpoint("/api/incidents", "incidents");
-    fetchEndpoint("/api/aws/status", "awsStatus");
-    fetchEndpoint("/api/security/scan", "scanReport");
-    fetchEndpoint("/api/ai/analysis", "aiAnalysis");
-    fetchEndpoint("/api/ai/reports", "aiReports");
+    var requests = [
+        fetchConfig(),
+        fetchEndpoint("/api/health", "health"),
+        fetchEndpoint("/api/modules", "modules"),
+        fetchEndpoint("/api/sandbox", "sandbox"),
+        fetchEndpoint("/api/detections", "detections"),
+        fetchEndpoint("/api/incidents", "incidents"),
+        fetchEndpoint("/api/aws/status", "awsStatus"),
+        fetchEndpoint("/api/security/scan", "scanReport"),
+        fetchEndpoint("/api/ai/analysis", "aiAnalysis"),
+        fetchEndpoint("/api/ai/reports", "aiReports")
+    ];
 
-    Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]).then(function () {
+    Promise.allSettled(requests).then(function () {
         refreshInFlight = false;
         enableRefresh();
         render();
@@ -786,4 +785,4 @@ if (typeof window !== "undefined" && window.addEventListener) {
 }
 if (!document.querySelector || document.readyState === "complete") {
     refreshAll();
-}
+        }
