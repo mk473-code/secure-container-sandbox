@@ -8,7 +8,9 @@ boundaries are agreed. Use only the existing authorized sandbox namespace.
 2. Run applicable tests. Leave the two parked image-availability tests alone until
    intentionally resuming that separate issue.
 3. Confirm fresh genuine Falco events carry namespace, pod name, pod UID and container
-   name. Record event and receipt timestamps. Missing UID must block enforcement.
+   name plus full 64-hex immutable container ID. Short IDs are not proof.
+   First try optional read-only `--enrich-from-cluster` with enforcement disabled;
+   it requires exact live container-ID/lifetime matching. Record event and receipt timestamps. Missing UID must block enforcement.
 4. Verify stale event, foreign namespace, foreign deployment, severity mismatch,
    changed UID and duplicate event all cause no cluster mutation.
 5. Scan a known trusted image, retain the actual scan evidence, pin its immutable
