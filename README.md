@@ -520,3 +520,23 @@ It is the web-facing surface that the static S3 showcase (`website/`) polls.
 
 This project is developed for academic purposes as part of a Final Year
 Project. See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for details.
+
+---
+
+## Phase 2 extension milestone (2026-11-17)
+
+The historical completion claims above describe Phase 1 documentation; they are
+not proof that Phase 2 is fully validated. Additive Phase 2 code now provides a
+fail-closed runtime worker, authenticated investigation API/console, replay
+protection, hash-chained audit verification, local analytics, policy checks and
+optional scanner/cloud adapters. Live enforcement is **disabled by default**.
+
+Start with [the Phase 2 handoff](docs/phase2/README.md),
+[measured validation](docs/phase2/VALIDATION.md) and
+[laptop acceptance checklist](docs/phase2/LIVE_VALIDATION.md).
+
+Actual deployment manifest currently uses `secure-container-sandbox:v5` and
+requires `k8s/rbac.yaml` before deployment. The older v1/three-file quick start
+above is not sufficient for the current manifest. Do not recreate your existing
+setup or change image tags blindly. The new worker requires an independently
+scanned, digest-pinned image before enabling enforcement.
