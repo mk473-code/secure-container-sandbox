@@ -10,6 +10,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import sqlite3
 
 from phase2.events import normalize, validate_fresh
 from phase2.response import Engine, Kubectl
@@ -48,6 +49,15 @@ def consume(stream, engine, enforce=False, enricher=None):
             append_jsonl(engine.root / 'events.jsonl', event)
             result = engine.process(raw, enforce=enforce)
             intake_claims.finish(event['event_id'], result['result'])
+            # Notification planning happens after core evidence is durable. A
+            # local outbox failure must not turn a completed response into a retry.
+            from phase2.notifications import enqueue
+            try:
+                notification = enqueue(engine.root, result, engine.policy.get('notifications', {}))
+                if notification.get('enabled'):
+                    print('Local notification plans queued: ' + str(notification['queued']) + '; external sends: 0', file=sys.stderr, flush=True)
+            except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+                print('Local notification outbox unavailable: ' + type(exc).__name__ + '; no delivery attempted', file=sys.stderr, flush=True)
             totals['processed'] += 1
             totals['duplicates'] += result['result'] == 'duplicate_ignored'
             print(json.dumps(result), flush=True)
