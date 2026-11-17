@@ -92,6 +92,20 @@ class ApiTests(unittest.TestCase):
         self.assertEqual([r['kind'] for r in result.json['investigation']['timeline']], ['event', 'incident', 'note'])
         self.assertEqual(result.json['investigation']['latest_recorded_lifecycle'], 'investigating')
 
+    def test_report_reads_disclose_window_and_never_scan(self):
+        append_jsonl(self.root / 'supply-chain.jsonl', {'result': 'unassessed', 'target': 'fixture'})
+        append_jsonl(self.root / 'posture.jsonl', {'violations': [], 'time': 'fixture-unknown'})
+        with patch('phase2.supply.trivy_scan') as scan, patch('phase2.response.Kubectl.run') as cluster:
+            for endpoint in ('supply-chain', 'posture'):
+                result = self.client.get('/api/v2/' + endpoint, headers=self.analyst)
+                self.assertEqual(result.status_code, 200)
+                self.assertFalse(result.json['scan_triggered'])
+                self.assertIn('latest 20', result.json['record_window'])
+                self.assertTrue(result.json['historical'])
+                self.assertIn('fetched_at', result.json)
+            scan.assert_not_called()
+            cluster.assert_not_called()
+
     def test_admin_writes_only(self):
         r = self.client.post('/api/v2/threat-intelligence', headers=self.analyst, json=[])
         self.assertEqual(r.status_code, 403)
