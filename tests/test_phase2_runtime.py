@@ -15,7 +15,7 @@ from phase2.storage import Audit, Claims
 def event(**changes):
     raw = {'time': datetime.now(timezone.utc).isoformat(), 'rule': 'Sandbox Shell Spawned',
            'severity': 'CRITICAL', 'namespace': 'secure-container-sandbox',
-           'pod': 'sandbox-abc-123', 'pod_uid': 'old-uid', 'container': 'sandbox-app', 'output': 'shell'}
+           'pod': 'sandbox-abc-123', 'pod_uid': 'old-uid', 'container_id': 'a' * 64, 'container': 'sandbox-app', 'output': 'shell'}
     raw.update(changes)
     return raw
 
@@ -33,7 +33,9 @@ def pod(uid='old-uid'):
     return {'metadata': {'uid': uid, 'name': 'sandbox-abc-123' if uid == 'old-uid' else 'sandbox-abc-456',
                          'ownerReferences': [{'controller': True, 'kind': 'ReplicaSet', 'name': 'sandbox-rs', 'uid': 'rs-uid'}]},
             'spec': copy.deepcopy(deployment()['spec']['template']['spec']),
-            'status': {'conditions': [{'type': 'Ready', 'status': 'True'}]}}
+            'status': {'conditions': [{'type': 'Ready', 'status': 'True'}],
+                       'containerStatuses': [{'name': 'sandbox-app', 'containerID': 'containerd://' + ('a' if uid == 'old-uid' else 'b') * 64,
+                         'state': {'running': {'startedAt': (datetime.now(timezone.utc)-timedelta(minutes=5)).isoformat()}}}]}}
 
 
 class FakeCluster:
@@ -289,6 +291,16 @@ class RuntimeTests(unittest.TestCase):
         with sqlite3.connect(self.engine.claims.path) as db:
             self.assertEqual(db.execute('SELECT state FROM claims').fetchone()[0], 'processing')
         self.assertTrue((self.root / 'incidents.jsonl').exists())
+
+    def test_full_container_id_required_for_enforcement(self):
+        with patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}), self.assertRaisesRegex(ValueError, 'full_immutable'):
+            self.engine.process(event(container_id=None), True)
+        self.assertFalse(self.cluster.scales)
+
+    def test_restarted_container_identity_blocks_enforcement(self):
+        with patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}), self.assertRaisesRegex(ValueError, 'container_id_mismatch'):
+            self.engine.process(event(container_id='b' * 64), True)
+        self.assertFalse(self.cluster.scales)
 
     def test_audit_edit_detected(self):
         audit = Audit(self.root)
