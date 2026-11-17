@@ -7,7 +7,7 @@ the real response engine, which records hash-chained incident records.
 
 Laptop wiring (Kind cluster, Falco installed via monitoring/falco-values.yaml):
 
-    kubectl logs -n falco -l app.kubernetes.io/name=falco -f | \\
+    kubectl logs -n monitoring -l app.kubernetes.io/name=falco -f | \\
         python -m monitoring.collector
 
 or from a Falco JSON output file / named pipe. ``--dry-run`` plans every
