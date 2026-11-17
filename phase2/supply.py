@@ -15,9 +15,10 @@ from phase2.storage import utcnow
 
 
 def trivy_scan(target, mode='source', timeout=300):
+    identity = {'mode': mode, 'target': str(target)[:255], 'time': utcnow()}
     exe = shutil.which('trivy')
     if not exe:
-        return {'available': False, 'result': 'unavailable', 'reason': 'trivy executable not installed'}
+        return {'available': False, 'result': 'unavailable', 'reason': 'trivy executable not installed', **identity}
     if mode not in ('source', 'image', 'sbom'):
         raise ValueError('invalid scan mode')
     if mode == 'image':
@@ -31,25 +32,51 @@ def trivy_scan(target, mode='source', timeout=300):
     try:
         result = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout)
         if result.returncode:
-            return {'available': True, 'result': 'error', 'exit_code': result.returncode}
+            return {'available': True, 'result': 'error', 'exit_code': result.returncode, **identity}
         report = json.loads(result.stdout)
+        if not isinstance(report, dict):
+            raise ValueError('scan report must be an object')
         if mode == 'sbom':
-            if report.get('bomFormat') != 'CycloneDX':
+            if (report.get('bomFormat') != 'CycloneDX' or
+                    not isinstance(report.get('specVersion'), str) or
+                    not isinstance(report.get('components', []), list)):
                 raise ValueError('unexpected SBOM format')
-            return {'available': True, 'result': 'generated', 'time': utcnow(), 'sbom': report}
-        vulns = [v for r in report.get('Results', []) for v in r.get('Vulnerabilities', [])]
-        secrets = [s for r in report.get('Results', []) for s in r.get('Secrets', [])]
-        misconfig = [m for r in report.get('Results', []) for m in r.get('Misconfigurations', []) if m.get('Status') == 'FAIL']
+            return {'available': True, 'result': 'generated', 'time': utcnow(), **identity, 'sbom': report}
+        # A scanner exit code plus {} is not evidence of a clean scan.
+        # Support the versioned JSON envelope; fail closed on unknown formats.
+        if (report.get('SchemaVersion') != 2 or not isinstance(report.get('ArtifactName'), str)
+                or not isinstance(report.get('Results'), list)):
+            raise ValueError('unsupported_or_incomplete_trivy_report')
+        if not report['Results']:
+            return {'available': True, 'result': 'unassessed', 'time': utcnow(), **identity,
+                    'reason': 'scanner reported no assessed targets'}
+        for entry in report['Results']:
+            if (not isinstance(entry, dict) or not isinstance(entry.get('Target'), str)
+                    or entry.get('Class') not in ('os-pkgs', 'lang-pkgs', 'config', 'secret')):
+                raise ValueError('invalid scan result')
+            for key in ('Vulnerabilities', 'Secrets', 'Misconfigurations'):
+                rows = entry.get(key) or []
+                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                    raise ValueError('invalid scanner findings')
+            for finding in entry.get('Vulnerabilities') or []:
+                if finding.get('Severity') not in ('UNKNOWN', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'):
+                    raise ValueError('invalid vulnerability severity')
+            for finding in entry.get('Misconfigurations') or []:
+                if finding.get('Status') not in ('PASS', 'FAIL', 'EXCEPTION'):
+                    raise ValueError('invalid misconfiguration status')
+        vulns = [v for r in report['Results'] for v in (r.get('Vulnerabilities') or [])]
+        secrets = [s for r in report.get('Results', []) for s in (r.get('Secrets') or [])]
+        misconfig = [m for r in report.get('Results', []) for m in (r.get('Misconfigurations') or []) if m.get('Status') == 'FAIL']
         # Never persist or return raw secret matches/snippets.
         findings = [{k: v.get(k) for k in ('VulnerabilityID', 'PkgName', 'InstalledVersion', 'FixedVersion', 'Severity')}
                     for v in vulns]
         blocked = any(v.get('Severity') in ('HIGH', 'CRITICAL') for v in vulns)
         return {'available': True, 'result': 'BLOCK' if blocked or secrets or misconfig else 'PASS',
-                'time': utcnow(), 'vulnerabilities': findings, 'secret_count': len(secrets),
+                'time': utcnow(), **identity, 'vulnerabilities': findings, 'secret_count': len(secrets),
                 'misconfiguration_count': len(misconfig),
                 'policy': 'HIGH/CRITICAL vulnerabilities, any detected secret or failed misconfiguration block'}
-    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError) as exc:
-        return {'available': True, 'result': 'error', 'reason': type(exc).__name__}
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError, TypeError, AttributeError) as exc:
+        return {'available': True, 'result': 'error', 'reason': type(exc).__name__, **identity}
 
 
 def verify_signature(image, public_key):
