@@ -124,21 +124,33 @@ def kubectl(args: list[str], timeout: int = 60) -> tuple[int, str]:
         return 124, f"kubectl timed out: {' '.join(cmd)}"
 
 
-def workload_scope(alert: dict) -> dict | None:
+def workload_scope(alert: dict, config: dict | None = None) -> dict | None:
     """Extract and validate the affected workload from an alert.
 
     Returns {"namespace", "deployment", "pod"} when the alert belongs to
-    an allow-listed sandbox workload, otherwise None.
+    an allow-listed workload, otherwise None. With a multi-workload
+    config the scope also carries that namespace's policy ("respond" or
+    "observe"); without one the historical single-workload scope applies.
     """
     namespace = alert.get("namespace") or ALLOWED_NAMESPACE
     deployment = alert.get("deployment") or "secure-container-sandbox"
     pod = alert.get("pod")
 
-    if namespace != ALLOWED_NAMESPACE:
+    if config is None:
+        if namespace != ALLOWED_NAMESPACE:
+            return None
+        if deployment not in ALLOWED_WORKLOADS:
+            return None
+        return {"namespace": namespace, "deployment": deployment,
+                "pod": pod, "policy": "respond"}
+    from monitoring import workload_config
+    spec = workload_config.policy_for(config, namespace)
+    if spec is None:
         return None
-    if deployment not in ALLOWED_WORKLOADS:
+    if spec["deployments"] and deployment not in spec["deployments"]:
         return None
-    return {"namespace": namespace, "deployment": deployment, "pod": pod}
+    return {"namespace": namespace, "deployment": deployment,
+            "pod": pod, "policy": spec["response"]}
 
 
 def response_action_for(severity: str) -> str:
@@ -340,7 +352,8 @@ def check_security_controls(scope: dict, dry_run: bool) -> tuple[bool, str]:
 def execute_response(alert: dict, dry_run: bool,
                      incident_log: Path = DEFAULT_INCIDENT_LOG,
                      stale_ttl: int = STALE_TTL_SECONDS,
-                     duplicate_window: int = DUPLICATE_WINDOW_SECONDS
+                     duplicate_window: int = DUPLICATE_WINDOW_SECONDS,
+                     config: dict | None = None,
                      ) -> tuple[int, dict]:
     """Execute the response policy for one alert.
 
@@ -348,7 +361,7 @@ def execute_response(alert: dict, dry_run: bool,
     """
     severity = str(alert.get("severity", "")).upper()
     action = response_action_for(severity)
-    scope = workload_scope(alert)
+    scope = workload_scope(alert, config=config)
 
     incident = base_incident(alert, scope, action, dry_run)
 
@@ -384,9 +397,10 @@ def execute_response(alert: dict, dry_run: bool,
         write_incident(incident, incident_log)
         return 0, incident
 
-    if action == "observe":
+    if action == "observe" or scope.get("policy") == "observe":
         record_step(incident, "policy", "observed",
-                    "WARNING-level event: logged, no destructive action")
+                    "WARNING-level or observe-only workload: logged, no "
+                    "destructive action")
         incident["result"] = "observed_only"
         write_incident(incident, incident_log)
         return 0, incident
