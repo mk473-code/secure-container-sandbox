@@ -9,7 +9,7 @@ Windows: use Git Bash or WSL for the bash pipelines.
 ```bash
 git status
 git fetch origin
-git checkout phase2/stage-21-aws-sync-schedule
+git checkout phase2/stage-22-docs
 git log --oneline -3
 python --version
 kubectl config current-context
