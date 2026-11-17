@@ -61,3 +61,12 @@ source identity on failures, repeated-scan deduplication, failed/unavailable lat
 scan handling and retained scan/posture integration through the authenticated API.
 These use scanner-output fixtures, not actual Trivy/SBOM execution. Actual browser
 smoke still passes on empty evidence and the read-only consistency path.
+
+## Backup boundary follow-up
+
+253 applicable tests pass. Thirteen new tests verify exact configuration paths,
+exclusive archive creation, symlink rejection, Secret-manifest refusal, POSIX and
+Windows traversal/alternate-stream names, duplicate entries, malformed/bounded
+archives, independent checksum requirement and verified-byte staged restore.
+No real laptop backup, cluster rollback or cloud recovery is claimed. The symlink
+and historical-shell checks explicitly skip if the host cannot support them.
