@@ -68,6 +68,7 @@ def authorize():
 @bp.after_request
 def secure_response(response):
     response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-SCS-Record-Window'] = 'latest-1000-per-log'
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'no-referrer'
     return response
@@ -208,3 +209,9 @@ def posture():
     return jsonify(available=bool(rows), records=rows[-20:], historical=True,
                    network_enforcement_verified=False,
                    note='Static supplied-object checks only; no cluster mutation or live packet test.')
+
+
+@bp.get('/reconciliation')
+def reconciliation():
+    from phase2.reconcile import inspect
+    return jsonify(inspect(data_root()))
