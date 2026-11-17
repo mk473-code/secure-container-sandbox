@@ -27,6 +27,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from monitoring import audit, case_lifecycle, investigation, risk_score  # noqa: E402
+from supply_chain import attestation  # noqa: E402
 from app import rbac  # noqa: E402
 from security import k8s_posture  # noqa: E402
 
@@ -37,6 +38,8 @@ ALERT_LOG = PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl"
 K8S_DIR = PROJECT_ROOT / "k8s"
 SUPPLY_CHAIN_SUMMARY = (PROJECT_ROOT / "security" / "reports"
                         / "supply-chain-summary.json")
+ATTESTATION_FILE = (PROJECT_ROOT / "security" / "reports"
+                    / "attestation.json")
 ANALYSIS_LOG = PROJECT_ROOT / "monitoring" / "analysis" / "analysis-log.jsonl"
 THREAT_INTEL_MATCHES = (PROJECT_ROOT / "monitoring" / "threatintel"
                         / "matches.jsonl")
@@ -284,7 +287,33 @@ def supply_chain():
         return jsonify({"available": False,
                         "reason": "supply-chain summary is unreadable"}), 200
     data["available"] = True
+    data["attestation"] = _attestation_status()
     return jsonify(data), 200
+
+
+def _attestation_status():
+    """Summarize the latest provenance attestation, honestly.
+
+    Absent file -> present: False. Present but unsigned -> "unsigned"
+    (never "verified"). Signed documents cannot be verified server-side
+    without the owner's key, so they are reported as "signed_unverified".
+    """
+    path = ATTESTATION_FILE
+    if not path.exists():
+        return {"present": False,
+                "reason": "no attestation generated yet; run python -m "
+                          "supply_chain.attestation generate <artifact>"}
+    import json as _json
+    try:
+        doc = _json.loads(path.read_text(encoding="utf-8"))
+    except (_json.JSONDecodeError, OSError):
+        return {"present": True, "state": "unreadable"}
+    verdict = attestation.verify_statement(doc)
+    state = {"unsigned": "unsigned"}.get(verdict["result"], verdict["result"])
+    if doc.get("signature") and verdict["result"] == "unsigned":
+        state = "signed_unverified"
+    return {"present": True, "state": state,
+            "subject": (doc.get("subject") or [{}])[0].get("name")}
 
 
 @phase2_bp.get("/live-status")

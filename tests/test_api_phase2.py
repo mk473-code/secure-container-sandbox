@@ -272,3 +272,42 @@ class TestRiskEndpoint(ApiTestBase):
         ])
         data = self.client.get("/api/phase2/risk").get_json()
         self.assertEqual(data["trend"]["direction"], "rising")
+
+
+class TestAttestationEndpoint(ApiTestBase):
+    def setUp(self):
+        super().setUp()
+        root = Path(self._tmp.name)
+        self.att_file = root / "attestation.json"
+        self._att_patch = mock.patch.object(
+            api_phase2, "ATTESTATION_FILE", self.att_file)
+        self._att_patch.start()
+        self.summary.write_text(json.dumps({"passed": True}))
+
+    def tearDown(self):
+        self._att_patch.stop()
+        super().tearDown()
+
+    def test_absent_attestation_reports_not_present(self):
+        data = self.client.get("/api/phase2/supply-chain").get_json()
+        self.assertFalse(data["attestation"]["present"])
+
+    def test_unsigned_attestation_is_never_verified(self):
+        from supply_chain import attestation as att
+        artifact = Path(self._tmp.name) / "a.bin"
+        artifact.write_bytes(b"x")
+        stmt = att.build_statement(artifact, reports_dir=Path(self._tmp.name))
+        stmt["signature"] = None
+        self.att_file.write_text(json.dumps(stmt))
+        data = self.client.get("/api/phase2/supply-chain").get_json()
+        self.assertEqual(data["attestation"]["state"], "unsigned")
+
+    def test_signed_attestation_is_signed_unverified_without_key(self):
+        from supply_chain import attestation as att
+        artifact = Path(self._tmp.name) / "a.bin"
+        artifact.write_bytes(b"x")
+        stmt = att.build_statement(artifact, reports_dir=Path(self._tmp.name))
+        doc = att.sign_statement(stmt, b"k")
+        self.att_file.write_text(json.dumps(doc))
+        data = self.client.get("/api/phase2/supply-chain").get_json()
+        self.assertEqual(data["attestation"]["state"], "signed_unverified")
