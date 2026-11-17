@@ -1519,3 +1519,17 @@ section > * + * {
     transition: none !important;
   }
 }
+/* Phase 2: additive console, preserving all seven original module cards. */
+#phase2-console { margin: 2rem auto; padding: 1.5rem; max-width: 1160px; border: 1px solid #30445e; border-radius: 16px; background: #101c2d; color: #eef4fc; }
+#phase2-console h2, #phase2-console h3 { color: #eef4fc; margin: 1.2rem 0 .7rem; }
+#phase2-console p { line-height: 1.6; color: #c5d4e8; overflow-wrap: anywhere; }
+.p2-controls { display: flex; flex-wrap: wrap; gap: .6rem; margin: .8rem 0; }
+#phase2-console input, #phase2-console select, #phase2-console textarea { background: #071321; color: #fff; border: 1px solid #57718e; border-radius: 6px; padding: .7rem; max-width: 100%; box-sizing: border-box; }
+#phase2-console input { flex: 1; min-width: 200px; }
+#phase2-console textarea { width: 100%; min-height: 85px; }
+#phase2-console button { background: #173d65; border: 1px solid #5886b3; color: white; border-radius: 6px; padding: .65rem .9rem; cursor: pointer; }
+#phase2-console button:disabled { opacity: .5; cursor: default; }
+.p2-summary, .p2-record { background: #15263b; padding: 1rem; margin: .6rem 0; border-radius: 8px; }
+.p2-records { max-height: 420px; overflow-y: auto; }
+.p2-detail { white-space: pre-wrap; overflow-wrap: anywhere; background: #071321; color: #cce1f8; max-height: 420px; overflow: auto; padding: 1rem; }
+@media (max-width: 600px) { #phase2-console { padding: .9rem; margin: 1rem .4rem; } .p2-controls > * { width: 100%; } }
