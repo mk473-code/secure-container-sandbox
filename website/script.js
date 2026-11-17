@@ -813,13 +813,22 @@ function renderPhase2() {
 
     var live = d.live;
     if (live && !live.error) {
-        var feedLabel = live.alert_feed === "test_data_only" ? "test data only"
-            : (live.alert_feed || "unknown");
+        var feedLabels = {
+            live: "live (collector connected)",
+            reconnecting: "source reconnecting",
+            offline: "collector offline",
+            test_data_only: "test data only",
+            unknown: "unverified feed",
+            empty: "no alerts yet",
+        };
+        var feedLabel = feedLabels[live.alert_feed] || (live.alert_feed || "unknown");
         var syn = live.synthetic_alerts
             ? "; " + live.synthetic_alerts + " synthetic (attack-lab) alert(s)" : "";
+        var unk = live.unknown_alerts
+            ? "; " + live.unknown_alerts + " unknown-provenance alert(s)" : "";
         html += phase2Card("Live feed", esc(feedLabel),
             (live.fresh_alerts || 0) + " fresh / " + (live.stale_alerts || 0) +
-            " stale real alert(s)" + syn + "; " + (live.incident_count || 0) +
+            " stale Falco alert(s)" + syn + unk + "; " + (live.incident_count || 0) +
             " incident(s); chain " + (live.audit_chain_ok ? "intact" : "BROKEN"));
     } else {
         html += phase2Card("Live feed", "unavailable", "detector not reporting");
@@ -911,4 +920,4 @@ if (typeof window !== "undefined" && window.addEventListener) {
         var el = document.getElementById(id);
         if (el) { el.addEventListener("click", refreshPhase2); }
     });
-}
+            }

@@ -41,6 +41,11 @@ ANALYSIS_LOG = PROJECT_ROOT / "monitoring" / "analysis" / "analysis-log.jsonl"
 # status reuses the detector's own parsing so both halves agree.
 ALERT_FRESH_TTL_SECONDS = 300
 MAX_CASES = 100
+# The collector writes this while it is consuming a Falco stream. A FRESH
+# heartbeat - never alert timestamps alone - is the evidence that the
+# feed is live.
+COLLECTOR_HEARTBEAT = (PROJECT_ROOT / "monitoring" / "alerts"
+                       / "collector-heartbeat.json")
 
 phase2_bp = Blueprint("phase2", __name__, url_prefix="/api/phase2")
 
@@ -81,25 +86,107 @@ def _freshness(alerts: list[dict]) -> dict:
     }
 
 
-def _freshness_by_origin(alerts: list[dict]) -> dict:
-    """Split the freshness reading by provenance.
+def _heartbeat_state() -> dict:
+    """Read the collector heartbeat: the only feed-liveness evidence.
 
-    Test-generated alerts (attack lab) are real records of a real code
-    path, but they are NOT a live Falco feed. Only untagged alerts -
-    written from actual Falco output - can mark the feed live.
+    Returns {state: fresh|stale|absent, ...}. Never infer liveness from
+    alert timestamps: a replayed log full of fresh-looking timestamps is
+    not a connected feed.
     """
-    real = [a for a in alerts if not a.get("origin")]
-    synthetic = [a for a in alerts if a.get("origin")]
+    import json
+    from monitoring.detector import _parse_event_time
+    try:
+        data = json.loads(COLLECTOR_HEARTBEAT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"state": "absent", "updated": None}
+    updated = _parse_event_time(data.get("updated"))
+    if updated is None:
+        return {"state": "absent", "updated": None}
+    age = (datetime.now(timezone.utc) - updated).total_seconds()
+    return {
+        "state": "fresh" if age <= ALERT_FRESH_TTL_SECONDS else "stale",
+        "updated": updated.isoformat(),
+        "age_seconds": int(age),
+        "last_event_time": data.get("last_event_time"),
+        "dry_run": bool(data.get("dry_run")),
+        "source_state": data.get("source_state") or "unknown",
+        "source_error": data.get("source_error"),
+        "collection_configured": bool(data.get("collection_configured")),
+    }
+
+
+def _freshness_by_origin(alerts: list[dict]) -> dict:
+    """Split the freshness reading by provenance, fail closed.
+
+    Three buckets: origin="falco" (stamped by the running collector),
+    origin="attack_lab_synthetic" (offline integration-test data), and
+    unknown (untagged legacy/foreign records). Unknown is never promoted
+    to real. Feed health comes ONLY from the collector heartbeat:
+
+    - fresh heartbeat          -> live (a collector is consuming Falco now)
+    - stale heartbeat          -> offline (collector stopped; counts are
+                                  history, however recent they look)
+    - no heartbeat + only synthetic alerts -> test_data_only
+    - no heartbeat + any other alerts    -> unknown
+    - no heartbeat + no alerts           -> empty
+    """
+    real = [a for a in alerts if a.get("origin") == "falco"]
+    synthetic = [a for a in alerts
+                 if a.get("origin") == "attack_lab_synthetic"]
+    unknown = [a for a in alerts
+               if a.get("origin") not in ("falco", "attack_lab_synthetic")]
     status = _freshness(real)
     syn = _freshness(synthetic)
+    unk = _freshness(unknown)
     status["synthetic_alerts"] = len(synthetic)
     status["synthetic_fresh"] = syn["fresh_alerts"]
+    status["unknown_alerts"] = len(unknown)
+    status["unknown_fresh"] = unk["fresh_alerts"]
     status["real_alerts"] = len(real)
-    if not real and synthetic:
+    heartbeat = _heartbeat_state()
+    status["collector_heartbeat"] = heartbeat
+    consuming = (heartbeat["state"] == "fresh"
+                 and heartbeat["source_state"] == "consuming"
+                 and heartbeat["collection_configured"])
+    if consuming:
+        status["alert_feed"] = "live"
+        status["detail"] = (
+            "collector heartbeat is fresh: a configured collector is "
+            "consuming the Falco stream now" +
+            (" (dry-run mode: responses are planned, not applied)"
+             if heartbeat.get("dry_run") else ""))
+    elif (heartbeat["state"] == "fresh"
+          and heartbeat["source_state"] == "reconnecting"):
+        status["alert_feed"] = "reconnecting"
+        status["detail"] = (
+            "collector is running but the Falco source is disconnected"
+            + (f": {heartbeat['source_error']}"
+               if heartbeat.get("source_error") else ""))
+    elif (heartbeat["state"] == "fresh"
+          and not heartbeat["collection_configured"]):
+        status["alert_feed"] = "unknown"
+        status["detail"] = (
+            "a collector is running on an ad-hoc source (stdin), not an "
+            "explicitly configured Falco collection path; feed not "
+            "verified")
+    elif heartbeat["state"] == "stale":
+        status["alert_feed"] = "offline"
+        status["detail"] = (
+            "collector heartbeat is stale; no collector is currently "
+            "consuming the Falco stream, so alert counts are history")
+    elif not alerts:
+        status["alert_feed"] = "empty"
+        status["detail"] = "no alerts recorded yet"
+    elif not real and not unknown and synthetic:
         status["alert_feed"] = "test_data_only"
         status["detail"] = (
             "only test-generated (attack lab) alerts are present; no live "
             "Falco feed is connected")
+    else:
+        status["alert_feed"] = "unknown"
+        status["detail"] = (
+            "alerts exist but no collector heartbeat proves a connected "
+            "feed; provenance of untagged records is unknown")
     return status
 
 

@@ -39,7 +39,10 @@ class ApiTestBase(unittest.TestCase):
         api_phase2.register_phase2_api(self.flask_app)
         self.client = self.flask_app.test_client()
 
+        self.heartbeat = root / "collector-heartbeat.json"
         self._patches = [
+            mock.patch.object(api_phase2, "COLLECTOR_HEARTBEAT",
+                              self.heartbeat),
             mock.patch.object(api_phase2, "INCIDENT_LOG", self.incident_log),
             mock.patch.object(api_phase2, "ALERT_LOG", self.alert_log),
             mock.patch.object(api_phase2, "SUPPLY_CHAIN_SUMMARY",
@@ -91,18 +94,35 @@ class TestLiveStatus(ApiTestBase):
         self.assertEqual(data["incident_count"], 0)
         self.assertTrue(data["audit_chain_ok"])
 
-    def test_recent_alert_marks_feed_live(self):
+    def _heartbeat(self, age_seconds=0):
+        self.heartbeat.write_text(json.dumps(
+            {"updated": _ts(age_seconds), "source": "falco_stream",
+             "source_state": "consuming",
+             "collection_configured": True}) + "\n")
+
+    def test_recent_falco_alert_and_fresh_heartbeat_mark_feed_live(self):
         self.alert_log.write_text(
-            json.dumps({"time": _ts(30), "rule": "R"}) + "\n")
+            json.dumps({"time": _ts(30), "rule": "R",
+                        "origin": "falco"}) + "\n")
+        self._heartbeat()
         data = self.client.get("/api/phase2/live-status").get_json()
         self.assertEqual(data["alert_feed"], "live")
         self.assertEqual(data["fresh_alerts"], 1)
 
-    def test_old_alerts_mark_feed_historical(self):
+    def test_recent_untagged_alert_without_heartbeat_is_not_live(self):
+        # Timestamps alone never prove a connected feed (fail closed).
         self.alert_log.write_text(
-            json.dumps({"time": _ts(3600), "rule": "R"}) + "\n")
+            json.dumps({"time": _ts(30), "rule": "R"}) + "\n")
         data = self.client.get("/api/phase2/live-status").get_json()
-        self.assertEqual(data["alert_feed"], "historical")
+        self.assertNotEqual(data["alert_feed"], "live")
+
+    def test_old_falco_alerts_with_stale_heartbeat_are_offline(self):
+        self.alert_log.write_text(
+            json.dumps({"time": _ts(3600), "rule": "R",
+                        "origin": "falco"}) + "\n")
+        self._heartbeat(3600)
+        data = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(data["alert_feed"], "offline")
         self.assertEqual(data["fresh_alerts"], 0)
         self.assertEqual(data["stale_alerts"], 1)
         self.assertIn("history", data["detail"])
