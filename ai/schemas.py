@@ -67,6 +67,38 @@ def _rule_based_fields(rule: str):
     return cls, why
 
 
+_RESULT_PHRASES = {
+    "response_complete": "automatic response was applied and verified",
+    "dry_run_planned": ("response was planned in dry-run mode only; no "
+                        "cluster action was taken"),
+    "skipped_stale": "no response: the event was stale (historical)",
+    "skipped_duplicate": "no response: a duplicate of an already-handled alert",
+    "skipped_out_of_scope": "no response: outside the authorized workload scope",
+    "observed_only": "observational event; no response action by policy",
+    "no_action_required": "no response action required by policy",
+    "response_failed": "the automatic response FAILED; see the incident steps",
+}
+
+
+def _impact_phrase(incident: dict) -> str:
+    result = str(incident.get("result") or "")
+    if result == "response_complete":
+        return ("Potential compromise of the sandbox workload. The "
+                "deterministic response isolated and replaced the affected "
+                "pod, so blast radius was contained.")
+    if result == "dry_run_planned":
+        return ("Potential compromise of the sandbox workload. The response "
+                "was only planned (dry-run); the workload is still running "
+                "as-is until a live response or operator action occurs.")
+    return ("Potential compromise of the sandbox workload. No containment "
+            "action was applied to this workload (see the response outcome).")
+
+
+def _result_phrase(incident: dict) -> str:
+    return _RESULT_PHRASES.get(str(incident.get("result") or ""),
+                               "response outcome unknown")
+
+
 def rule_based_analysis(incident: dict) -> dict:
     """Produce a deterministic, rule-based analysis of an incident.
 
@@ -92,13 +124,10 @@ def rule_based_analysis(incident: dict) -> dict:
         "severity": severity,
         "summary": (f"{rule} ({severity}) in "
                     f"{incident.get('namespace')}/{incident.get('deployment')} "
-                    f"- automatic response already applied."),
+                    f"- {_result_phrase(incident)}"),
         "why_suspicious": why,
         "threat_classification": classification,
-        "likely_impact": (
-            "Potential compromise of the sandbox workload. The deterministic "
-            "response isolated and replaced the affected pod, so blast radius "
-            "was contained."),
+        "likely_impact": _impact_phrase(incident),
         "investigation_steps": [
             "Review the Falco event timeline for the affected window.",
             "Check the replaced pod's image provenance against the gated "
