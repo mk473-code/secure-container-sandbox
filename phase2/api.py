@@ -203,6 +203,9 @@ def export(kind):
 def supply_chain():
     rows = records('supply-chain.jsonl')
     return jsonify(available=bool(rows), records=rows[-20:], historical=True,
+                   fetched_at=utcnow(), record_window='latest 20 reports from latest 1000 retained records',
+                   source_scope='Operator-retained scanner output; no current target identity or freshness guarantee',
+                   scan_triggered=False,
                    note='Only retained operator-generated scan reports. No scan is triggered by this read.')
 
 
@@ -210,7 +213,9 @@ def supply_chain():
 def posture():
     rows = records('posture.jsonl')
     return jsonify(available=bool(rows), records=rows[-20:], historical=True,
-                   network_enforcement_verified=False,
+                   fetched_at=utcnow(), record_window='latest 20 reports from latest 1000 retained records',
+                   source_scope='Operator-supplied Kubernetes objects; collection context/age not independently verified',
+                   scan_triggered=False, network_enforcement_verified=False,
                    note='Static supplied-object checks only; no cluster mutation or live packet test.')
 
 
