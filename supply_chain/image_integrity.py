@@ -153,19 +153,28 @@ def save_report(report: dict[str, Any],
         fh.write("\n")
 
 
-def main() -> int:
-    image = "secure-container-sandbox:v5"
-    report = check_image_security(image)
-    save_report(report)
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    parser = argparse.ArgumentParser(
+        description="Container image integrity checks (needs Docker).")
+    parser.add_argument("--image", default="secure-container-sandbox:v5",
+                        help="image name:tag to inspect")
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    args = parser.parse_args(argv)
+
+    report = check_image_security(args.image)
+    save_report(report, args.output)
     if report.get("available"):
         checks = report.get("checks", {})
         passed = sum(1 for c in checks.values() if c["passed"])
         total = len(checks)
-        print(f"Image integrity: {passed}/{total} checks passed for {image}")
+        print(f"Image integrity: {passed}/{total} checks passed for "
+              f"{args.image}")
     else:
-        print(f"Image integrity: {image} not available ({report.get('error')})")
-    print(f"Output: {DEFAULT_OUTPUT}")
-    return 0
+        print(f"Image integrity: {args.image} not available "
+              f"({report.get('error')})")
+    print(f"Output: {args.output}")
+    return 0 if report.get("passed") else 1
 
 
 if __name__ == "__main__":
