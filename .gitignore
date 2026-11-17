@@ -83,3 +83,7 @@ monitoring/rbac-config.json
 
 # Stage 19: notification config (never committed - local operator secret)
 monitoring/notify-config.json
+
+
+# Stage 25: investigation case lifecycle store (analyst working state)
+monitoring/cases/
