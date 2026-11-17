@@ -26,7 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from monitoring import audit, case_lifecycle, investigation  # noqa: E402
+from monitoring import audit, case_lifecycle, investigation, risk_score  # noqa: E402
 from app import rbac  # noqa: E402
 from security import k8s_posture  # noqa: E402
 
@@ -223,6 +223,43 @@ def investigation_report():
     report = case_lifecycle.attach_lifecycle(report, CASES_DIR)
     report["cases_capped_at"] = MAX_CASES
     return jsonify(report), 200
+
+
+@phase2_bp.get("/risk")
+def risk():
+    """Composite risk trend over recent alerts (stage 27).
+
+    Provenance mapping is fail-closed: only collector-fed "falco" alerts
+    count as real; attack-lab/synthetic origins are down-scaled; anything
+    unlabeled stays "unknown" and is never promoted.
+    """
+    alerts = investigation.load_jsonl(ALERT_LOG)
+    events = []
+    for idx, a in enumerate(alerts[-MAX_CASES:]):
+        origin = str(a.get("origin", "")).lower()
+        if origin == "falco":
+            provenance = "real"
+        elif origin.startswith(("attack-lab", "synthetic")):
+            provenance = "synthetic"
+        else:
+            provenance = "unknown"
+        events.append({
+            "id": a.get("id", idx),
+            "severity": a.get("priority") or a.get("severity", ""),
+            "ts": a.get("time") or a.get("ts") or a.get("timestamp"),
+            "provenance": provenance,
+            "threat_intel_hits": a.get("threat_intel_hits", 0),
+        })
+    scored, detailed = risk_score.score_events(events)
+    summary = risk_score.trend(scored)
+    top = sorted(detailed, key=lambda d: d["score"], reverse=True)[:10]
+    return jsonify({
+        "trend": summary,
+        "top_events": top,
+        "scored_events": len(detailed),
+        "note": ("synthetic-origin alerts are down-scaled; "
+                 "unknown provenance is never treated as real"),
+    }), 200
 
 
 @phase2_bp.get("/posture")

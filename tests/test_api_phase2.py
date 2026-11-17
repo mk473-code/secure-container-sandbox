@@ -229,3 +229,46 @@ class TestAnalysisEndpoint(ApiTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRiskEndpoint(ApiTestBase):
+    def _write_alerts(self, rows):
+        self.alert_log.write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+        )
+
+    def test_empty_log_reports_no_recent_events(self):
+        data = self.client.get("/api/phase2/risk").get_json()
+        self.assertEqual(data["trend"]["direction"], "no_recent_events")
+        self.assertEqual(data["scored_events"], 0)
+        self.assertEqual(data["top_events"], [])
+
+    def test_real_alert_outranks_synthetic(self):
+        self._write_alerts([
+            {"id": "r1", "priority": "CRITICAL", "origin": "falco",
+             "time": _ts(60)},
+            {"id": "s1", "priority": "CRITICAL", "origin": "attack-lab",
+             "time": _ts(60)},
+        ])
+        data = self.client.get("/api/phase2/risk").get_json()
+        scores = {e["id"]: e["score"] for e in data["top_events"]}
+        self.assertGreater(scores["r1"], scores["s1"])
+        self.assertEqual(data["top_events"][0]["id"], "r1")
+
+    def test_unlabeled_origin_is_never_real(self):
+        self._write_alerts([
+            {"id": "u1", "priority": "CRITICAL", "time": _ts(60)},
+        ])
+        data = self.client.get("/api/phase2/risk").get_json()
+        entry = data["top_events"][0]
+        self.assertEqual(entry["breakdown"]["provenance_label"], "unknown")
+
+    def test_trend_rises_with_recent_high_scores(self):
+        self._write_alerts([
+            {"id": "old", "priority": "INFO", "origin": "falco",
+             "time": _ts(3600 * 30)},
+            {"id": "new", "priority": "CRITICAL", "origin": "falco",
+             "time": _ts(60)},
+        ])
+        data = self.client.get("/api/phase2/risk").get_json()
+        self.assertEqual(data["trend"]["direction"], "rising")
