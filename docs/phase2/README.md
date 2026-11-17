@@ -160,8 +160,12 @@ and broken links. It **cannot** detect a cleanly removed tail without a separate
 retained checkpoint/head. It is tamper-evident, not immutable/WORM storage or proof
 against an administrator who can rewrite every record and checkpoint.
 
-`phase2.recovery.backup` backs up only policy and Kubernetes YAML/JSON. It excludes
-.env, runtime records and credentials. Keep the returned archive hash separately.
+`phase2.recovery.backup` backs up only six named project configuration files, not
+arbitrary YAML/JSON under those directories. It excludes new credential documents,
+.env and runtime records, rejects symlinks/obvious Secret manifests and never
+overwrites an existing archive. This is not a secret scanner: review inline values.
+Archives are bounded to 4MiB with 512KiB per member; unknown/duplicate/Windows-path
+members are rejected. Restore uses the exact bytes checked once, not a reopened zip. Keep the returned archive hash separately.
 `restore_to_staging` checks the hash and restores only to a new directory. It
 never overwrites the repo or applies anything to Kubernetes.
 
