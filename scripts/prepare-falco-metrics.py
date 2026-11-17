@@ -78,7 +78,7 @@ def prepare():
     work = Path(tempfile.mkdtemp(prefix='scs-falco-diagnostics-'))
     stage = 'release_identity'
     try:
-        releases = json.loads(read(HELM + ['list', '--all', '--filter', '^falco$', '-o', 'json']))
+        releases = json.loads(read(HELM + ['list', '--filter', '^falco$', '-o', 'json']))
         if len(releases) != 1 or releases[0]['chart'] != 'falco-9.2.2' or releases[0]['app_version'] != '0.45.2':
             raise ValueError('release version mismatch')
         release = releases[0]
