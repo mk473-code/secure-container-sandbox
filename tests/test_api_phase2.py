@@ -1,0 +1,160 @@
+"""Tests for the Phase 2 dashboard API (app/api_phase2.py).
+
+Uses Flask's test client; all data files are redirected to temp
+directories. Asserts honest behaviour: absent files produce explicit
+states, never fabricated content.
+"""
+
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import app.api_phase2 as api_phase2  # noqa: E402
+from monitoring import audit  # noqa: E402
+
+
+def _ts(seconds_ago=0):
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)
+            ).isoformat().replace("+00:00", "Z")
+
+
+class ApiTestBase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.incident_log = root / "incident-log.jsonl"
+        self.alert_log = root / "alerts.jsonl"
+        self.summary = root / "supply-chain-summary.json"
+        self.k8s_dir = root / "k8s"
+        self.k8s_dir.mkdir()
+
+        from flask import Flask
+        self.flask_app = Flask(__name__)
+        api_phase2.register_phase2_api(self.flask_app)
+        self.client = self.flask_app.test_client()
+
+        self._patches = [
+            mock.patch.object(api_phase2, "INCIDENT_LOG", self.incident_log),
+            mock.patch.object(api_phase2, "ALERT_LOG", self.alert_log),
+            mock.patch.object(api_phase2, "SUPPLY_CHAIN_SUMMARY",
+                              self.summary),
+            mock.patch.object(api_phase2, "K8S_DIR", self.k8s_dir),
+        ]
+        for p in self._patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self._patches:
+            p.stop()
+        self._tmp.cleanup()
+
+
+class TestAuditEndpoint(ApiTestBase):
+    def test_empty_log_is_intact_and_absent(self):
+        resp = self.client.get("/api/phase2/audit")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["records"], 0)
+        self.assertFalse(data["incident_log_present"])
+
+    def test_chained_log_reports_intact(self):
+        audit.append_chained({"n": 1}, self.incident_log)
+        data = self.client.get("/api/phase2/audit").get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["records"], 1)
+        self.assertTrue(data["incident_log_present"])
+
+    def test_tampered_log_reports_broken(self):
+        audit.append_chained({"n": 1}, self.incident_log)
+        audit.append_chained({"n": 2}, self.incident_log)
+        lines = self.incident_log.read_text().splitlines()
+        rec = json.loads(lines[0])
+        rec["n"] = 999
+        lines[0] = json.dumps(rec)
+        self.incident_log.write_text("\n".join(lines) + "\n")
+        data = self.client.get("/api/phase2/audit").get_json()
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["first_bad"], 0)
+
+
+class TestLiveStatus(ApiTestBase):
+    def test_empty_feed_is_empty_not_live(self):
+        data = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(data["alert_feed"], "empty")
+        self.assertEqual(data["incident_count"], 0)
+        self.assertTrue(data["audit_chain_ok"])
+
+    def test_recent_alert_marks_feed_live(self):
+        self.alert_log.write_text(
+            json.dumps({"time": _ts(30), "rule": "R"}) + "\n")
+        data = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(data["alert_feed"], "live")
+        self.assertEqual(data["fresh_alerts"], 1)
+
+    def test_old_alerts_mark_feed_historical(self):
+        self.alert_log.write_text(
+            json.dumps({"time": _ts(3600), "rule": "R"}) + "\n")
+        data = self.client.get("/api/phase2/live-status").get_json()
+        self.assertEqual(data["alert_feed"], "historical")
+        self.assertEqual(data["fresh_alerts"], 0)
+        self.assertEqual(data["stale_alerts"], 1)
+        self.assertIn("history", data["detail"])
+
+
+class TestSupplyChainEndpoint(ApiTestBase):
+    def test_missing_summary_is_honestly_unavailable(self):
+        data = self.client.get("/api/phase2/supply-chain").get_json()
+        self.assertFalse(data["available"])
+        self.assertIn("not generated", data["reason"])
+
+    def test_present_summary_is_returned(self):
+        self.summary.write_text(json.dumps(
+            {"passed": True, "tools": {"sbom": {"status": "passed"}}}))
+        data = self.client.get("/api/phase2/supply-chain").get_json()
+        self.assertTrue(data["available"])
+        self.assertTrue(data["passed"])
+
+    def test_unreadable_summary_is_honest(self):
+        self.summary.write_text("not json{")
+        data = self.client.get("/api/phase2/supply-chain").get_json()
+        self.assertFalse(data["available"])
+        self.assertIn("unreadable", data["reason"])
+
+
+class TestInvestigationEndpoint(ApiTestBase):
+    def test_empty_logs_give_empty_report(self):
+        data = self.client.get("/api/phase2/investigation").get_json()
+        self.assertEqual(data["incident_count"], 0)
+        self.assertEqual(data["cases"], [])
+
+    def test_incident_becomes_a_case_with_mitre(self):
+        audit.append_chained({
+            "time": _ts(10), "event_rule": "Sandbox Shell Spawned",
+            "severity": "CRITICAL", "fingerprint": "fp1",
+            "response_action": "isolate_and_replace", "dry_run": False,
+            "steps": [], "result": "response_complete",
+        }, self.incident_log)
+        data = self.client.get("/api/phase2/investigation").get_json()
+        self.assertEqual(data["incident_count"], 1)
+        case = data["cases"][0]
+        self.assertEqual(case["mitre"]["tactic"], "Execution")
+        self.assertTrue(data["audit_chain"]["ok"])
+
+
+class TestPostureEndpoint(ApiTestBase):
+    def test_empty_manifest_dir_fails_honestly(self):
+        data = self.client.get("/api/phase2/posture").get_json()
+        self.assertEqual(data["manifest_documents"], 0)
+        self.assertFalse(data["passed"])
+        self.assertIn("deployment", data["failed_checks"])
+
+
+if __name__ == "__main__":
+    unittest.main()
