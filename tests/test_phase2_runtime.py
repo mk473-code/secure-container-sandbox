@@ -21,7 +21,7 @@ def event(**changes):
 
 
 def deployment():
-    return {'metadata': {'uid': 'dep-uid'}, 'spec': {'replicas': 1, 'template': {'spec': {
+    return {'metadata': {'uid': 'dep-uid', 'resourceVersion': '17'}, 'spec': {'replicas': 1, 'template': {'spec': {
         'securityContext': {'runAsNonRoot': True, 'seccompProfile': {'type': 'RuntimeDefault'}},
         'containers': [{'name': 'sandbox-app', 'image': 'sandbox@sha256:'+'a'*64,
                         'securityContext': {'allowPrivilegeEscalation': False, 'readOnlyRootFilesystem': True,
@@ -32,6 +32,7 @@ def deployment():
 def pod(uid='old-uid'):
     return {'metadata': {'uid': uid, 'name': 'sandbox-abc-123' if uid == 'old-uid' else 'sandbox-abc-456',
                          'ownerReferences': [{'controller': True, 'kind': 'ReplicaSet', 'name': 'sandbox-rs', 'uid': 'rs-uid'}]},
+            'spec': copy.deepcopy(deployment()['spec']['template']['spec']),
             'status': {'conditions': [{'type': 'Ready', 'status': 'True'}]}}
 
 
@@ -53,7 +54,10 @@ class FakeCluster:
     def pods(self, namespace):
         return [] if self.scales[-1] == 0 else [pod('new-uid')]
 
-    def scale(self, namespace, name, replicas):
+    def scale(self, namespace, name, replicas, resource_version, current_replicas):
+        if resource_version != self.dep['metadata']['resourceVersion'] or current_replicas != self.dep['spec']['replicas']:
+            raise RuntimeError('scale precondition failed')
+        self.dep['metadata']['resourceVersion'] = str(int(resource_version) + 1)
         self.scales.append(replicas)
         self.dep['spec']['replicas'] = replicas
 
@@ -155,6 +159,113 @@ class RuntimeTests(unittest.TestCase):
         broken['spec']['template']['spec']['containers'][0]['securityContext']['allowPrivilegeEscalation'] = True
         with self.assertRaises(ValueError):
             verify_controls(broken)
+
+    def test_actual_pod_controls_checked(self):
+        original = self.cluster.get
+        def changed(kind, name, namespace):
+            result = original(kind, name, namespace)
+            if kind == 'pod':
+                result['spec']['containers'][0]['securityContext']['privileged'] = True
+            return result
+        self.cluster.get = changed
+        with patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}), self.assertRaisesRegex(ValueError, 'security_controls'):
+            self.engine.process(event(), True)
+        self.assertEqual(self.cluster.scales, [])
+
+    def test_actual_pod_image_checked(self):
+        original = self.cluster.get
+        def changed(kind, name, namespace):
+            result = original(kind, name, namespace)
+            if kind == 'pod':
+                result['spec']['containers'][0]['image'] = 'foreign:latest'
+            return result
+        self.cluster.get = changed
+        with patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}), self.assertRaisesRegex(ValueError, 'image_mismatch'):
+            self.engine.process(event(), True)
+        self.assertFalse(self.cluster.scales)
+
+    def test_container_root_override_rejected(self):
+        for override in ({'runAsUser': 0}, {'runAsNonRoot': False}):
+            broken = deployment()
+            broken['spec']['template']['spec']['containers'][0]['securityContext'].update(override)
+            with self.assertRaisesRegex(ValueError, 'root_override'):
+                verify_controls(broken)
+
+    def test_ephemeral_privilege_rejected(self):
+        broken = deployment()
+        broken['spec']['template']['spec']['ephemeralContainers'] = [{'name': 'debug', 'securityContext': {'privileged': True}}]
+        with self.assertRaises(ValueError):
+            verify_controls(broken)
+
+    def test_missing_resource_version_blocks_effect(self):
+        del self.cluster.dep['metadata']['resourceVersion']
+        with patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}), self.assertRaisesRegex(ValueError, 'resource_version'):
+            self.engine.process(event(), True)
+        self.assertFalse(self.cluster.scales)
+
+    def test_scale_conflict_records_failure_without_retry(self):
+        def conflict(*args):
+            raise RuntimeError('scale precondition failed')
+        self.cluster.scale = conflict
+        with patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}):
+            result = self.engine.process(event(), True)
+        self.assertEqual(result['result'], 'response_failed')
+        self.assertFalse(self.cluster.scales)
+
+    def test_response_serialized_by_namespace(self):
+        from contextlib import contextmanager
+        acquired = []
+        @contextmanager
+        def locked(path, timeout):
+            acquired.append(str(path))
+            yield
+        with patch('phase2.response.file_lock', locked), patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}):
+            self.engine.process(event(), True)
+        self.assertEqual(len(acquired), 1)
+        self.assertIn('response-', acquired[0])
+
+    def test_concurrent_responses_do_not_overlap(self):
+        import concurrent.futures
+        import threading
+        import time
+        active = [0, 0]
+        counter = threading.Lock()
+        def operation(raw, enforce):
+            with counter:
+                active[0] += 1
+                active[1] = max(active)
+            time.sleep(.05)
+            with counter:
+                active[0] -= 1
+            return {'result': 'test_only'}
+        self.engine._process = operation
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(self.engine.process, event(), True) for _ in range(2)]
+            for future in futures:
+                self.assertEqual(future.result()['result'], 'test_only')
+        self.assertEqual(active[1], 1)
+
+    def test_replacement_actual_controls_checked(self):
+        original = self.cluster.pods
+        def changed(namespace):
+            result = original(namespace)
+            if result:
+                result[0]['spec']['containers'][0]['securityContext']['privileged'] = True
+            return result
+        self.cluster.pods = changed
+        with patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}):
+            result = self.engine.process(event(), True)
+        self.assertEqual(result['result'], 'response_failed')
+        self.assertNotIn('new_pod_uid', result)
+
+    def test_kubectl_scale_uses_preconditions(self):
+        from phase2.response import Kubectl
+        cluster = Kubectl('kind-existing')
+        with patch.object(cluster, 'run') as run:
+            cluster.scale('secure-container-sandbox', 'secure-container-sandbox', 0, '17', 1)
+        args = run.call_args.args[0]
+        self.assertIn('--resource-version=17', args)
+        self.assertIn('--current-replicas=1', args)
 
     def test_audit_edit_detected(self):
         audit = Audit(self.root)
