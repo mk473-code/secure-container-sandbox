@@ -7,6 +7,11 @@ draft PR #1.
 
 ## Ground rules (from the project spec)
 
+- The goal is a fully working platform, not a demo or mock-up: real events
+  through the real detection, response and dashboard pipeline. Controlled
+  test inputs only ever exercise the real pipeline; nothing simulated counts
+  as a working feature. Anything not verified end to end stays marked
+  unfinished.
 - Phase 1 is frozen. Its seven modules and the dashboard stay intact; existing
   code changes only when Phase 2 integration, reliability or security needs it.
 - No fake features, fake alerts, fake cloud responses or fabricated results.

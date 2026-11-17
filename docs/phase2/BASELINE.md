@@ -27,9 +27,16 @@ image-availability failures the project spec parks for later.
 ## Verified baseline
 
 The `tests` workflow (`.github/workflows/tests.yml`) runs the same suite in CI
-on every push and pull request, deselecting only the environment-dependent
-integration test above. The CI run is the independently verified baseline;
-the local figure above is reported context, not verified here.
+on every push and pull request, deselecting the environment-dependent
+`SecurityGateIntegrationTestCase`: the two parked image-availability tests
+plus the live Trivy scan above, all of which need the laptop's local Docker
+images. The CI run is the independently verified baseline; the local figure
+above is reported context, not verified here.
+
+First CI result (17 Nov 2026, before stage 2): 138 passed, 11 failed. Nine
+failures were the detector's stale-event check silently never working on
+older Python versions (fixed in stage 2); two were the parked
+image-availability tests now deselected in CI.
 
 ## Known local-only state
 
