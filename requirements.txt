@@ -4,3 +4,6 @@
 
 Flask==3.0.3
 
+# Phase 2 stage 5: YAML parsing for the Kubernetes posture assessment
+# (security/k8s_posture.py). Pure Python, works offline.
+PyYAML==6.0.2
