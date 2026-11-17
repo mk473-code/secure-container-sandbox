@@ -156,5 +156,56 @@ class TestPostureEndpoint(ApiTestBase):
         self.assertIn("deployment", data["failed_checks"])
 
 
+class TestAnalysisEndpoint(ApiTestBase):
+    def setUp(self):
+        super().setUp()
+        self.analysis_log = Path(self._tmp.name) / "analysis" / "analysis-log.jsonl"
+        self._analysis_patch = mock.patch.object(api_phase2, "ANALYSIS_LOG",
+                                                 self.analysis_log)
+        self._analysis_patch.start()
+
+    def tearDown(self):
+        self._analysis_patch.stop()
+        super().tearDown()
+
+    def test_missing_log_is_honestly_unavailable(self):
+        resp = self.client.get("/api/phase2/analysis")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertFalse(body["available"])
+        self.assertIn("reason", body)
+
+    def test_chained_records_report_integrity(self):
+        self.analysis_log.parent.mkdir(parents=True)
+        audit.append_chained({"summary": "one", "created": "t1"},
+                             self.analysis_log)
+        audit.append_chained({"summary": "two", "created": "t2"},
+                             self.analysis_log)
+        resp = self.client.get("/api/phase2/analysis")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertTrue(body["available"])
+        self.assertTrue(body["chain_ok"])
+        self.assertEqual(body["records"], 2)
+        self.assertTrue(body["advisory_only"])
+        self.assertEqual(body["latest"][-1]["summary"], "two")
+
+    def test_tampered_analysis_log_reports_broken_chain(self):
+        self.analysis_log.parent.mkdir(parents=True)
+        audit.append_chained({"summary": "one", "created": "t1"},
+                             self.analysis_log)
+        audit.append_chained({"summary": "two", "created": "t2"},
+                             self.analysis_log)
+        lines = self.analysis_log.read_text(encoding="utf-8").splitlines()
+        first = json.loads(lines[0])
+        first["summary"] = "rewritten"
+        lines[0] = json.dumps(first)
+        self.analysis_log.write_text("\n".join(lines) + "\n",
+                                     encoding="utf-8")
+        body = self.client.get("/api/phase2/analysis").get_json()
+        self.assertTrue(body["available"])
+        self.assertFalse(body["chain_ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

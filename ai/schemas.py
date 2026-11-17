@@ -8,9 +8,17 @@ never requires a live model.
 from __future__ import annotations
 
 import json
+import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+# The analysis log is tamper-evident too: every appended analysis record
+# joins the same hash chain scheme as the incident log (monitoring/audit.py).
+_MONITORING_DIR = Path(__file__).resolve().parents[1] / "monitoring"
+if str(_MONITORING_DIR) not in sys.path:
+    sys.path.insert(0, str(_MONITORING_DIR))
+from audit import append_chained  # noqa: E402
 
 ANALYSIS_REQUIRED_FIELDS = (
     "analysis_id",
@@ -148,10 +156,13 @@ def load_incidents(path: Path) -> list[dict]:
 
 
 def append_analysis(record: dict, path: Path) -> None:
-    """Append one analysis record to *path* (JSON lines)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, separators=(",", ":")) + "\n")
+    """Append one analysis record to *path* as a hash-chained entry.
+
+    Uses monitoring/audit.append_chained so analysis output gets the
+    same tamper-evidence as the incident log: editing or reordering
+    past analysis is detectable with audit.verify_chain.
+    """
+    append_chained(record, path)
 
 
 def _parse_iso(value: str):

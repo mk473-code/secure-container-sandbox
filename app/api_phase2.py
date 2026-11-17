@@ -9,6 +9,7 @@ time and says so honestly:
 - /api/phase2/posture        static Kubernetes posture of the manifests
 - /api/phase2/supply-chain   latest supply-chain summary (honest absence)
 - /api/phase2/live-status    is the alert feed live, stale or empty
+- /api/phase2/analysis       AI advisory records + their chain integrity
 
 No endpoint touches the cluster, Docker, AWS or any response action.
 """
@@ -34,6 +35,7 @@ ALERT_LOG = PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl"
 K8S_DIR = PROJECT_ROOT / "k8s"
 SUPPLY_CHAIN_SUMMARY = (PROJECT_ROOT / "security" / "reports"
                         / "supply-chain-summary.json")
+ANALYSIS_LOG = PROJECT_ROOT / "monitoring" / "analysis" / "analysis-log.jsonl"
 
 # Must match monitoring/response.py's default freshness window; the live
 # status reuses the detector's own parsing so both halves agree.
@@ -131,6 +133,26 @@ def live_status():
     status["audit_chain_ok"] = chain["ok"]
     status["checked_at"] = datetime.now(timezone.utc).isoformat()
     return jsonify(status), 200
+
+
+@phase2_bp.get("/analysis")
+def analysis():
+    if not ANALYSIS_LOG.exists():
+        return jsonify({
+            "available": False,
+            "reason": "no AI analysis records yet; run "
+                      "python -m ai.analysis to analyse current incidents",
+        }), 200
+    chain = audit.verify_chain(ANALYSIS_LOG)
+    records = investigation.load_jsonl(ANALYSIS_LOG)
+    return jsonify({
+        "available": True,
+        "chain_ok": chain["ok"],
+        "chain_detail": chain["detail"],
+        "records": len(records),
+        "latest": records[-5:],
+        "advisory_only": True,
+    }), 200
 
 
 def register_phase2_api(app):
