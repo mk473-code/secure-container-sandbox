@@ -1,0 +1,62 @@
+# Phase 2: container image signing (supply-chain layer).
+#
+# INTENTIONALLY MANUAL-ONLY: no push/pull_request triggers. The owner
+# starts it from the Actions tab, because each real run pushes an image
+# and creates a keyless signature in the public Rekor transparency log -
+# external, visible acts that must never fire as a side effect of an
+# ordinary commit. Signing runs against the image reference the owner
+# types in; with no reference it builds only and stops.
+#
+# Cluster-side verification (owner, on the laptop):
+#   cosign verify <image-ref> \
+#     --certificate-identity-regexp \
+#       "https://github.com/mk473-code/secure-container-sandbox/.*" \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+name: sign-image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_ref:
+        description: >-
+          Registry reference to tag/push/sign, e.g.
+          ghcr.io/mk473-code/secure-container-sandbox:v1.
+          Leave empty to build only (no push, no signature).
+        required: false
+        default: ""
+
+permissions:
+  id-token: write   # OIDC for keyless signing
+  packages: write   # GHCR push, when the owner targets ghcr.io
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t secure-container-sandbox:ci .
+
+      - name: Build-only stop (no image reference given)
+        if: ${{ inputs.image_ref == '' }}
+        run: |
+          echo "No image_ref input: built only. Nothing pushed, nothing"
+          echo "signed. Re-run with a registry reference to sign."
+
+      - name: Tag and push
+        if: ${{ inputs.image_ref != '' }}
+        run: |
+          docker tag secure-container-sandbox:ci "${{ inputs.image_ref }}"
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker push "${{ inputs.image_ref }}"
+
+      - name: Install cosign
+        if: ${{ inputs.image_ref != '' }}
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign keyless
+        if: ${{ inputs.image_ref != '' }}
+        run: cosign sign --yes "${{ inputs.image_ref }}"
