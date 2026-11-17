@@ -1,0 +1,93 @@
+# Specification reconciliation
+
+Status at this milestone: substantial local implementation, not final acceptance.
+"Implemented" means code and local tests exist. It does not mean the feature has
+been exercised on Windows, a live cluster, a registry or AWS.
+
+## Core workflow and preservation
+
+- Existing modules, APIs, dashboard identity and source remain. Integration fixes
+  address refresh readiness, honest status, scanner timeouts and Phase 2 routing.
+- Fresh-input worker, normalization, timestamps, severity policy, stable IDs,
+  redaction, duplicate claims and contextual ATT&CK labels are implemented.
+- Explicit-context response verifies ownership UIDs, allowlist, controls and pinned
+  image, serializes namespace responses and uses conditional scaling. Recovery
+  verifies template stability, fresh pod identity, actual pod controls and health.
+- Actual Falco collection/enrichment and genuine recovery remain unverified.
+- The old Phase 1 responder still exists for compatibility. It is NOT hardened by
+  the Phase 2 engine and must not be used for live Phase 2 acceptance. Migrating or
+  disabling that alternate live path is an additional safety integration task.
+- A crash between JSONL, audit and SQLite writes can leave partial evidence. Claims
+  prevent automatic response replay; reconciliation, not retry, is required.
+
+## Eight layers
+
+| Requested layer | Current result | Meaningful gaps |
+|---|---|---|
+| Development / supply chain | Trivy source, dependency/secret/misconfiguration/image/CycloneDX adapters; policy verdicts; Dockerfile heuristic; Cosign verify function | Real tool runs, semantic SAST, image signing, provenance generation, registry verification and reproducible release pipeline |
+| Container security | Deployment/actual-pod hardening checks, retained configuration, image policy | Actual Docker image/runtime audit, resource monitoring, measured filesystem/capability enforcement |
+| Kubernetes security | Static object/RBAC/exposure audit and opt-in isolated-worker NetworkPolicy | Admission policy implementation, unauthorized-deployment watch, CNI packet probes, cluster-wide contextual posture |
+| Runtime detection | Existing Falco rules retained; normalized fresh worker and dedup | New kernel detections for privilege/network/config changes, trusted UID/container enrichment and verified collector integration |
+| Incident response | Opt-in deterministic fail-closed engine, timeout/failure evidence, recovery checks | Real scope-limited response test, operator rollback tooling, crash reconciliation and old responder migration |
+| Investigation intelligence | Event/incident evidence, notes/lifecycle, JSON/CSV/PDF, deterministic advisory, coverage labels, IOC import/match | Rich timelines/correlation UI, collector-populated IP/hash evidence, vulnerability/SBOM integration into risk, periodic reports |
+| Hybrid cloud | Existing S3/CloudWatch code retained; optional explicit health/archive with confirmation/retry | Verified AWS operation, authenticated sync status persistence, scheduling, integration of new audit archives with CloudWatch |
+| Operations dashboard | Original seven cards and authenticated investigation, filters, evidence, honest status, refresh, exports | Full supply-chain/SBOM/posture drill-down, security settings, notifications, resource/latency/trend views |
+
+## Advanced requests
+
+- Audit hash chain and independent-head verification are implemented. Not immutable
+  storage. No remote checkpoint anchor or retention policy is installed.
+- IOC imports are structured and attributed by the operator. Feed authenticity and
+  event IP/hash enrichment are not implemented. No external feeds run by default.
+- Configuration backup/hash verification/staged restore work locally. They do not
+  back up runtime evidence or perform a cluster rollback.
+- Admin/analyst bearer access, nonpersistent browser tokens, bounds and process-local
+  limits work. Individual users, production sessions, SSO and legacy API auth do not.
+- Risk is explainable and empty evidence is unscored. It is not a full scoring model
+  for all requested workload importance, vulnerability and policy inputs.
+- Analytics cover available severities/counts/results/durations. Genuine detection,
+  recovery, false-positive/negative and resource metrics are absent. No inferred
+  timestamps or made-up accuracy are substituted.
+- Multiple namespaces can be explicitly allowlisted. Multiple workloads in one
+  namespace remain rejected as ambiguous. No scope expansion is automatic.
+- Optional notifications are not implemented. A configured, disabled-by-default
+  outbox and transport with bounded retry would be feasible follow-up engineering;
+  actual disclosure still needs operator-approved recipients/destinations.
+- Policy simulations are synthetic and temporary. No real attack evidence exists.
+  Windows scripts have not run on Windows. Linux local tests do not prove that.
+
+## Next engineering priority
+
+1. Eliminate the legacy responder bypass without losing its historical read/demo API.
+2. Make storage read/retention limits and interrupted-incident reconciliation explicit
+   in code, including tests for large/corrupt files and simultaneous writers.
+3. Add trusted collector metadata and multi-source intelligence integration, keeping
+   missing evidence a rejection, never a guessed workload identity.
+4. Add notifications only after the core workflow is demonstrated, with disabled
+   transports by default and no credentials or destination secrets in source.
+5. Add richer views and policy/signing tooling only with real source evidence/tests.
+
+These are engineering gaps, not all infrastructure blockers. The live acceptance
+checklist remains necessary alongside them. No final technical report should state
+that every requested feature is complete.
+
+## Smallest first laptop check
+
+From the user's existing project folder, these commands inspect local state only:
+
+```powershell
+git status --short
+kubectl config current-context
+```
+
+Do not reset, stash, checkout over changes, recreate the cluster or run parked image
+tests. Review the working-tree output before fetching/checking out the PR. Once the
+PR branch is safely available, the explicit-context read-only preflight is:
+
+```powershell
+.\scripts\phase2-preflight.ps1 -Context 'THE_EXISTING_CONTEXT_YOU_VERIFIED'
+```
+
+It issues only bounded cluster reads, not setup, scans, attacks or scaling. Context
+names and pod/node summaries are enough for the next review. Do not share kubeconfig,
+passwords, environment files or token values. Keep enforcement disabled throughout.
