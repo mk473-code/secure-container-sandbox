@@ -36,6 +36,26 @@ DEFAULT_IMAGE = "secure-container-sandbox:v1"
 TRIVY_IMAGE = "aquasec/trivy:latest"
 DOCKER_SOCKET = "//var/run/docker.sock"
 
+
+def resolve_severity(cli_severity=None):
+    """Resolve the effective severity threshold.
+
+    Order: --severity CLI flag > central policy file (config/policy.json)
+    > the hard-coded VULNERABILITY_SEVERITY_THRESHOLD constant. A missing
+    or invalid policy file never changes gate behaviour: the constant
+    remains the deterministic fallback.
+    """
+    if cli_severity:
+        return list(cli_severity)
+    try:
+        from config import policy as central_policy
+    except ImportError:
+        return list(VULNERABILITY_SEVERITY_THRESHOLD)
+    try:
+        return central_policy.gate_severity()
+    except Exception:
+        return list(VULNERABILITY_SEVERITY_THRESHOLD)
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPORT_DIR = PROJECT_ROOT / "security" / "reports"
 CACHE_DIR = PROJECT_ROOT / ".trivy-cache"
@@ -77,7 +97,7 @@ def run_trivy_scan(image, severity=None, docker_socket=None, cache_dir=None):
     return result.returncode, result.stdout, result.stderr
 
 
-def evaluate_report(report_data):
+def evaluate_report(report_data, severity=None):
     """Evaluate a parsed Trivy JSON report against the severity policy.
 
     Parameters
@@ -91,7 +111,7 @@ def evaluate_report(report_data):
         pass (bool), total_vulns (int), all_vulns_count (int),
         by_severity (dict), details (list of vulnerability dicts).
     """
-    threshold = set(VULNERABILITY_SEVERITY_THRESHOLD)
+    threshold = set(severity or VULNERABILITY_SEVERITY_THRESHOLD)
     all_vulns = []
     for result in report_data.get("Results", []):
         for vuln in result.get("Vulnerabilities", []):
@@ -200,9 +220,8 @@ def main():
     )
     args = parser.parse_args()
 
-    severity = (
-        args.severity.split(",") if args.severity
-        else list(VULNERABILITY_SEVERITY_THRESHOLD)
+    severity = resolve_severity(
+        args.severity.split(",") if args.severity else None
     )
 
     report_dir = Path(args.report_dir)
@@ -232,7 +251,7 @@ def main():
     # Evaluate the report
     if json_output.strip():
         report_data = json.loads(json_output)
-        result = evaluate_report(report_data)
+        result = evaluate_report(report_data, severity=severity)
     else:
         # Scanner error — treat as FAIL
         result = {
