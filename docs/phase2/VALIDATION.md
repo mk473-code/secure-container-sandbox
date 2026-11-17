@@ -36,3 +36,11 @@ patch was also applied to a clean baseline copy and its 194-test suite passed.
 An accidental duplicate nested package initializer was removed on the branch.
 The draft remains unmerged, pending review and the genuine local-environment
 acceptance work listed above and in LIVE_VALIDATION.md.
+
+## Follow-up safety review
+
+204 applicable tests now pass after actual-pod checks, root-override/ephemeral
+container checks, namespace writer serialization and optimistic scale preconditions.
+Ten new tests cover these boundaries with fake clusters/mocked kubectl only.
+The explicit-context preflight remains unexecuted on Windows. See
+SPEC_RECONCILIATION.md for non-environment engineering still outstanding.
