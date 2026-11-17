@@ -852,6 +852,18 @@ function renderPhase2() {
         html += phase2Card("Kubernetes posture", "unavailable", "no manifests provided");
     }
 
+    var ti = d.threatintel;
+    if (ti && !ti.error && ti.available) {
+        var origins = Object.keys(ti.by_alert_origin || {}).map(function (k) {
+            return k + ": " + ti.by_alert_origin[k];
+        }).join(", ");
+        html += phase2Card("Threat intel", (ti.matches || 0) + " match(es)",
+            "operator-supplied indicators only" + (origins ? "; " + esc(origins) : ""));
+    } else {
+        html += phase2Card("Threat intel", "not run",
+            "no indicator matching yet (operator-supplied indicators only)");
+    }
+
     var analysis = d.analysis;
     if (analysis && !analysis.error && analysis.available) {
         html += phase2Card("AI analysis", (analysis.records || 0) + " record(s)",
@@ -903,11 +915,12 @@ function refreshPhase2() {
         fetchEndpoint("/api/phase2/posture", "posture"),
         fetchEndpoint("/api/phase2/supply-chain", "supply"),
         fetchEndpoint("/api/phase2/investigation", "investigation"),
-        fetchEndpoint("/api/phase2/analysis", "analysis")
+        fetchEndpoint("/api/phase2/analysis", "analysis"),
+        fetchEndpoint("/api/phase2/threat-intel", "threatintel")
     ];
     /* fetchEndpoint writes into shared `data`; mirror keys onto window.phase2 */
     return Promise.all(jobs).then(function () {
-        ["live", "audit", "posture", "supply", "investigation", "analysis"].forEach(function (k) {
+        ["live", "audit", "posture", "supply", "investigation", "analysis", "threatintel"].forEach(function (k) {
             d[k] = data[k];
         });
         renderPhase2();

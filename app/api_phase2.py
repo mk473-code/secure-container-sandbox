@@ -36,6 +36,8 @@ K8S_DIR = PROJECT_ROOT / "k8s"
 SUPPLY_CHAIN_SUMMARY = (PROJECT_ROOT / "security" / "reports"
                         / "supply-chain-summary.json")
 ANALYSIS_LOG = PROJECT_ROOT / "monitoring" / "analysis" / "analysis-log.jsonl"
+THREAT_INTEL_MATCHES = (PROJECT_ROOT / "monitoring" / "threatintel"
+                        / "matches.jsonl")
 
 # Must match monitoring/response.py's default freshness window; the live
 # status reuses the detector's own parsing so both halves agree.
@@ -262,6 +264,24 @@ def analysis():
         "latest": records[-5:],
         "advisory_only": True,
     }), 200
+
+
+@phase2_bp.get("/threat-intel")
+def threat_intel_status():
+    if not THREAT_INTEL_MATCHES.exists():
+        return jsonify({
+            "available": False,
+            "reason": "no indicator matching run yet; run "
+                      "python -m monitoring.threat_intel --indicators "
+                      "<file> (indicators are operator-supplied only; "
+                      "no feeds are bundled or fetched)",
+        }), 200
+    from monitoring import threat_intel as ti
+    matches = ti.load_alerts(THREAT_INTEL_MATCHES)
+    summary = ti.summarize(matches)
+    summary["available"] = True
+    summary["latest"] = matches[-10:]
+    return jsonify(summary), 200
 
 
 def register_phase2_api(app):
