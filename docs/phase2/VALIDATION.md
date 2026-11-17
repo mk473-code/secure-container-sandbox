@@ -44,3 +44,11 @@ container checks, namespace writer serialization and optimistic scale preconditi
 Ten new tests cover these boundaries with fake clusters/mocked kubectl only.
 The explicit-context preflight remains unexecuted on Windows. See
 SPEC_RECONCILIATION.md for non-environment engineering still outstanding.
+
+## Storage and reconciliation follow-up
+
+225 applicable tests pass. Added 21 tests for bounded read/write allocation,
+corrupt/oversized evidence, audit rejection, read-only claim inspection and explicit
+claim windows, oversized input, result disagreement, API authorization/503/window
+labels and injected incident/final-audit persistence failures. Existing legacy live
+response tests now assert retirement, not the removed unsafe live behavior.
