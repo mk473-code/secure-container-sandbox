@@ -12,11 +12,11 @@ from pathlib import Path
 import sys
 
 from phase2.events import normalize, validate_fresh
-from phase2.response import Engine
+from phase2.response import Engine, Kubectl
 from phase2.storage import append_jsonl, data_root, utcnow, Claims
 
 
-def consume(stream, engine, enforce=False):
+def consume(stream, engine, enforce=False, enricher=None):
     totals = {'processed': 0, 'rejected': 0, 'duplicates': 0}
     intake_claims = Claims(engine.root / 'intake')
     while True:
@@ -33,7 +33,12 @@ def consume(stream, engine, enforce=False):
             if len(line) > 262144:
                 raise ValueError('oversized_event')
             raw = json.loads(line)
+            identity_evidence = None
+            if enricher is not None:
+                raw, identity_evidence = enricher(raw)
             event = normalize(raw)
+            if identity_evidence is not None:
+                event['identity_evidence'] = identity_evidence
             validate_fresh(event, max_age=engine.policy.get('max_event_age_seconds', 120))
             # Recorded separately from historical Phase 1 logs. Only this
             # live stdin input drives response evaluation, never log replay.
@@ -58,9 +63,16 @@ def main():
     parser.add_argument('--policy', default='policies/phase2.json')
     parser.add_argument('--data-dir', type=Path, default=data_root())
     parser.add_argument('--enforce', action='store_true', help='Also requires SCS_ENABLE_ENFORCEMENT=1 and verified live identity')
+    parser.add_argument('--enrich-from-cluster', action='store_true',
+                        help='Optional read-only full-container-ID correlation in the explicit policy context')
     args = parser.parse_args()
     policy = json.loads(Path(args.policy).read_text())
-    totals = consume(sys.stdin, Engine(args.data_dir, policy), args.enforce)
+    enricher = None
+    if args.enrich_from_cluster:
+        from phase2.collector import enrich
+        cluster = Kubectl(policy.get('kube_context'))
+        enricher = lambda raw: enrich(raw, policy, cluster)
+    totals = consume(sys.stdin, Engine(args.data_dir, policy), args.enforce, enricher)
     print(json.dumps(totals), file=sys.stderr)
     return 1 if totals['rejected'] else 0
 
