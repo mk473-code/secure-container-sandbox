@@ -44,7 +44,7 @@
             <p class="hero-sub">
                 A defense-in-depth container security platform integrating 7 security modules,
                 from hardened build-time images to runtime detection, cloud archival and AI-assisted
-                analysis. This dashboard reads the live read-only backend API &mdash; no simulated data.
+                analysis. This dashboard reads the live read-only backend API. Every record is labeled by provenance &mdash; live, synthetic test data, or historical &mdash; and test data is never presented as genuine Falco detections.
                 Press <strong>Refresh Status</strong> to load the current results.
             </p>
             <div class="hero-badges">
@@ -69,7 +69,7 @@
     <!-- Security summary / KPIs -->
     <section id="summary" class="section-summary" aria-label="Security summary">
         <div class="kpi-card" id="kpi-modules">
-            <span class="kpi-label">Modules Live</span>
+            <span class="kpi-label">Modules Code-Ready</span>
             <span id="kpi-modules-value" class="kpi-value">&mdash;</span>
         </div>
         <div class="kpi-card" id="kpi-vulns">

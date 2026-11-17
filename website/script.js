@@ -213,7 +213,8 @@ function renderModules() {
             return;
         }
         var state = m.status === "implemented" ? "on" : "off";
-        el.innerHTML = '<span class="module-meta">' + pill(String(m.status || "unknown"), state) + "</span>";
+        var statusLabel = m.status === "implemented" ? "Code-Ready" : String(m.status || "unknown");
+        el.innerHTML = '<span class="module-meta">' + pill(statusLabel, state) + "</span>";
     });
 
     var live = {
@@ -269,7 +270,13 @@ function moduleLive4() {
     if (det.count === 0) {
         return pill("Clear", "on") + ' <span class="live-muted">No detection events.</span>';
     }
-    return pill(det.count + " event(s)", "warn") + ' <span class="live-muted">Recent alerts.</span>';
+    var syn = 0, live = 0;
+    (det.records || []).forEach(function (ev) {
+        if (ev.origin === "attack_lab_synthetic" || ev.origin === "test" || ev.origin === "synthetic") { syn++; } else { live++; }
+    });
+    var prov = syn && !live ? "Synthetic test data only - no genuine Falco alerts." :
+        (syn && live ? live + " genuine + " + syn + " synthetic alert(s)." : "Genuine Falco alerts.");
+    return pill(det.count + " event(s)", "warn") + ' <span class="live-muted">' + prov + '</span>';
 }
 
 function moduleLive5() {
@@ -280,7 +287,14 @@ function moduleLive5() {
     if (inc.count === 0) {
         return pill("Clear", "on") + ' <span class="live-muted">No incidents recorded.</span>';
     }
-    return pill(inc.count + " incident(s)", "warn") + ' <span class="live-muted">Audit records.</span>';
+    var executed = 0;
+    (inc.records || []).forEach(function (r) {
+        var st = String(r.status || r.result || r.response_action || "");
+        if (st === "response_complete" || st === "completed") { executed++; }
+    });
+    var note5 = executed > 0 ? executed + " live response(s) executed." :
+        "No live response executed - records are dry-run plans, skips or observations.";
+    return pill(inc.count + " incident(s)", "warn") + ' <span class="live-muted">' + note5 + '</span>';
 }
 
 function moduleLive6() {
@@ -665,7 +679,7 @@ function renderStatusGrid(online) {
     var mods = (data.modules && !data.modules.error && Array.isArray(data.modules.modules)) ? data.modules.modules : [];
     var total = mods.length;
     var implemented = mods.filter(function (m) { return m.status === "implemented"; }).length;
-    grid.appendChild(makeRow("Modules", total ? pill(implemented + "/" + total + " implemented", implemented === total ? "on" : "warn") : pill("Unavailable", "off")));
+    grid.appendChild(makeRow("Modules", total ? pill(implemented + "/" + total + " code-ready", implemented === total ? "on" : "warn") : pill("Unavailable", "off")));
 
     var scan = data.scanReport;
     grid.appendChild(makeRow("Vulnerability Report", scan && !scan.error && scan.available ? pill("Available", "on") : pill("No report", "off")));
@@ -947,4 +961,4 @@ if (typeof window !== "undefined" && window.addEventListener) {
         var el = document.getElementById(id);
         if (el) { el.addEventListener("click", refreshPhase2); }
     });
-    }
+}
