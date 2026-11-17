@@ -17,7 +17,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 from phase2 import cloud
 from phase2.events import TECHNIQUES
-from phase2.intelligence import advisory, match_indicators, summarize, validate_indicators
+from phase2.intelligence import advisory, match_indicators, summarize, validate_indicators, retained_inputs
 from phase2.storage import Audit, append_jsonl, data_root, read_jsonl, utcnow
 
 bp = Blueprint('phase2', __name__, url_prefix='/api/v2')
@@ -87,7 +87,7 @@ def storage_error(exc):
 @bp.get('/overview')
 def overview():
     events, incidents = records('events.jsonl'), records('incidents.jsonl')
-    return jsonify(analytics=summarize(events, incidents), cloud=cloud.status(),
+    return jsonify(analytics=summarize(events, incidents, **retained_inputs(records('supply-chain.jsonl'), records('posture.jsonl'))), cloud=cloud.status(),
                    role=g.phase2_role, enforcement_enabled=os.environ.get('SCS_ENABLE_ENFORCEMENT') == '1',
                    capabilities={'events': True, 'audit': True, 'analytics': True,
                                  'live_cluster_verified': False, 'network_enforcement_verified': False,
@@ -148,7 +148,8 @@ def audit():
 
 @bp.get('/analysis')
 def analysis():
-    return jsonify(advisory(records('events.jsonl'), records('incidents.jsonl')))
+    return jsonify(advisory(records('events.jsonl'), records('incidents.jsonl'),
+                            **retained_inputs(records('supply-chain.jsonl'), records('posture.jsonl'))))
 
 
 @bp.get('/coverage')
