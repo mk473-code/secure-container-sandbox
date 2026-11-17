@@ -145,6 +145,11 @@ the read-only root filesystem. This volume is ephemeral: pod replacement destroy
 it. Run the collector/store outside that sandbox, or mount a reviewed persistent
 volume on a separate trusted management service before durable deployment.
 
+Read/write budgets are 256KiB per JSONL record and 16MiB per log. Oversized
+or corrupt evidence is unavailable, never a fabricated empty state. Read-only
+`python -m phase2.reconcile` and `/api/v2/reconciliation` expose unresolved claims
+and evidence disagreement, never retry or clear claims. See `RECONCILIATION.md`.
+
 No unattended retention deletion is implemented. Monitor disk space, back up
 security evidence securely and define retention before long-running collection.
 Store files only on a local filesystem with correct access controls. A leftover
@@ -217,7 +222,7 @@ They can disclose security data or incur costs and need deliberate configuration
 ## API summary
 
 JSON, CSV and bounded text-only PDF evidence exports are implemented. PDF output
-is ASCII-safe and explicitly marks truncation; JSON is the full retained export.
+is ASCII-safe and explicitly marks truncation; JSON exports the latest 1000 retained records, not an archival backup.
 
 All `/api/v2` endpoints require Bearer authorization and return `Cache-Control: no-store`.
 Admin: `SCS_ADMIN_TOKEN`; analyst reads: `SCS_ANALYST_TOKEN`.
@@ -230,6 +235,7 @@ Admin: `SCS_ADMIN_TOKEN`; analyst reads: `SCS_ANALYST_TOKEN`.
 | GET | /incidents/{event_id} | Incident, related event evidence and notes |
 | POST | /incidents/{event_id}/notes | Admin-only note/lifecycle state, audited |
 | GET | /audit?head= | Records and chain/checkpoint verification |
+| GET | /reconciliation | Read-only claim/evidence review; no retries |
 | GET | /analysis | Deterministic advisory-only investigation summary |
 | GET | /supply-chain | Retained sanitized scanner/SBOM reports, no automatic scan |
 | GET | /posture | Retained static Kubernetes audits, no live enforcement claim |
