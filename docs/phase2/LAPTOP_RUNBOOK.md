@@ -9,7 +9,7 @@ Windows: use Git Bash or WSL for the bash pipelines.
 ```bash
 git status
 git fetch origin
-git checkout phase2/stage-09-attack-lab
+git checkout phase2/stage-22-docs
 git log --oneline -3
 python --version
 kubectl config current-context
@@ -18,9 +18,9 @@ kubectl get pods -n monitoring
 python -m pytest tests/ -v --deselect tests/test_security_gate.py::SecurityGateIntegrationTestCase
 ```
 
-Expected: context is `kind-scs`; sandbox + falco pods Running; full test
-suite passes (the deselected class needs local Docker/Trivy images - run
-it too if those images exist locally).
+Expected: context is `kind-scs`; sandbox + falco pods Running; the suite
+passes (321 tests with that one deselection - the deselected class needs
+local Docker/Trivy images; run it too if those images exist locally).
 
 ```bash
 python monitoring/attack_lab.py --report monitoring/reports/attack-lab-report.json
@@ -29,6 +29,13 @@ type monitoring\reports\attack-lab-report.json
 
 Expected: "6/6 scenarios passed; chain intact". This is the offline
 integration rehearsal: real detector + real response engine, dry-run.
+
+```bash
+bash scripts/backup-state.sh
+```
+
+Expected: `backups/sandbox-state-<timestamp>.tar.gz` plus a verified
+sha256 manifest. Keep this archive - it is your pre-acceptance backup.
 
 ## Step 2 - Start the continuous collector (dry-run first)
 
@@ -40,6 +47,12 @@ kubectl logs -n monitoring -l app.kubernetes.io/name=falco -f | python -m monito
 ```
 
 Leave this terminal open. Open a second terminal for Step 3.
+
+Optional multi-workload policy: copy
+`monitoring/workload-config.sample.json` to
+`monitoring/workload-config.json`, edit namespaces/policies, and add
+`--workload-config monitoring/workload-config.json` to the collector
+command. Without it, the strict single-namespace allowlist is unchanged.
 
 ## Step 3 - Generate a real event
 
@@ -97,13 +110,31 @@ python app/app.py
 
 Open http://localhost:5000/dashboard (or the URL the app prints) and
 press Refresh. Expected in the Runtime Security section: Live feed =
-live, incident count >= 3, audit chain intact, investigation cases list
-the exec events with MITRE techniques, AI analysis card shows records
-after running:
+live (only while the collector is consuming the Falco stream), incident
+count >= 3, audit chain intact, investigation cases list the exec events
+with MITRE techniques, analytics card shows counts by severity/rule, and
+the threat-intel card shows "not run" until you supply indicators. AI
+analysis card shows records after running:
 
 ```bash
 python -m ai.analysis
 ```
+
+## Optional features (all OFF until you configure them)
+
+- Notifications: copy `monitoring/notify-config.sample.json` to
+  `monitoring/notify-config.json`, set `enabled: true` and your
+  `webhook_url`. Until then zero notifications are sent.
+- RBAC: stage 14 implements roles/tokens but it is DISABLED BY DEFAULT.
+  The dashboard API must stay loopback-only until you enable RBAC and
+  test it. Do not expose port 5000 before that.
+- AWS sync: copy `monitoring/aws/.env.example` to `monitoring/aws/.env`,
+  fill AWS_BUCKET/AWS_REGION, test with
+  `bash scripts/sync-schedule.sh --once`, then schedule `--once` via
+  cron/Task Scheduler. Without the .env the wrapper refuses with zero
+  AWS calls.
+- Image signing: Actions -> "Sign image" workflow is manual-only; it
+  needs a pushed image reference.
 
 ## If something fails
 
@@ -114,3 +145,5 @@ python -m ai.analysis
   JSON to me.
 - Stale-timestamp errors: the Falco clock vs laptop clock differ;
   detection still records the event observationally.
+- Restore state: `bash scripts/restore-state.sh backups/<archive>.tar.gz --dry-run`
+  to preview, then with `--force` if you accept overwriting live state.
