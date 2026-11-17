@@ -17,6 +17,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy the application source code plus the security package it imports
 # (app.api imports security.gate for the Module 2 vulnerability scan API).
 COPY app/ ./app/
+COPY phase2/ ./phase2/
+COPY policies/ ./policies/
 COPY security/ ./security/
 # Copy monitoring data (alerts, incidents, analysis logs) and supporting
 # modules needed by the read-only dashboard API and Module status checks.
