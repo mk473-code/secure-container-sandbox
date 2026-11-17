@@ -2,7 +2,7 @@
 
 | Area | Implemented in this milestone | Boundary / unverified work |
 |---|---|---|
-| Preservation | Additive package, legacy tests/APIs/cards retained, recovery snapshot and patch | Local snapshot has no original Git history; remote commit blocked by sign-in |
+| Preservation | Additive package, legacy tests/APIs/cards retained, recovery snapshot and patch | Local recovery snapshot has no original Git history; remote Phase 2 branch and draft PR preserve the original main history |
 | Runtime events | Normalize, validate rule/severity/time/namespace/pod, redaction, stable IDs, fresh-input worker, persistent dedup | Real Falco UID metadata/enrichment unverified; no new live kernel rules claimed |
 | Response | Explicit context, allowlist, pod/owner UID checks, digest requirement, wait old pods gone, replacement UID/health/context checks, no shell, failed-action record | Tested with fake cluster only; no live rollout or hardware test |
 | Incident workflow | JSONL events/incidents, query/detail/evidence, admin notes and lifecycle state | Crash-atomic event/claim/incident transaction and automatic retry intentionally not implemented |
