@@ -129,8 +129,12 @@ A failed response is not automatically retried. Inspect the incident and actual
 replica state before recovery. An interrupted SQLite `processing` claim is left
 for operator reconciliation because a cluster change may already have happened.
 
-The original Phase 1 detector/responder/demo scripts remain, but do not treat their
-historical replay/scaling behavior as the new Phase 2 safety workflow.
+The original detector and responder API/dry-run plan remain for compatibility.
+Legacy live response now returns `legacy_enforcement_disabled` (exit 4) without
+cluster commands, even when the Phase 2 enable variable is set. The historical
+response demo stops before its first command, including with `--dry-run`, because
+its old dry-run path still executed attack commands and replayed historical logs.
+Use only the explicit Phase 2 workflow for live acceptance.
 
 ## Storage and audit integrity
 
