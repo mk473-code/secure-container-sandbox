@@ -738,18 +738,20 @@ function refreshAll() {
     disableRefresh();
     showHint("Refreshing — contacting backend…");
 
-    fetchConfig();
-    fetchEndpoint("/api/health", "health");
-    fetchEndpoint("/api/modules", "modules");
-    fetchEndpoint("/api/sandbox", "sandbox");
-    fetchEndpoint("/api/detections", "detections");
-    fetchEndpoint("/api/incidents", "incidents");
-    fetchEndpoint("/api/aws/status", "awsStatus");
-    fetchEndpoint("/api/security/scan", "scanReport");
-    fetchEndpoint("/api/ai/analysis", "aiAnalysis");
-    fetchEndpoint("/api/ai/reports", "aiReports");
+    var jobs = [
+        fetchConfig(),
+        fetchEndpoint("/api/health", "health"),
+        fetchEndpoint("/api/modules", "modules"),
+        fetchEndpoint("/api/sandbox", "sandbox"),
+        fetchEndpoint("/api/detections", "detections"),
+        fetchEndpoint("/api/incidents", "incidents"),
+        fetchEndpoint("/api/aws/status", "awsStatus"),
+        fetchEndpoint("/api/security/scan", "scanReport"),
+        fetchEndpoint("/api/ai/analysis", "aiAnalysis"),
+        fetchEndpoint("/api/ai/reports", "aiReports")
+    ];
 
-    Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]).then(function () {
+    Promise.allSettled(jobs).then(function () {
         refreshInFlight = false;
         enableRefresh();
         render();
@@ -810,22 +812,28 @@ function renderPhase2() {
 
     var live = d.live;
     if (live && !live.error) {
-        html += phase2Card("Live feed", esc(live.state || "unknown"),
-            (live.recent_alerts || 0) + " recent alert(s), " + (live.total_alerts || 0) + " total");
+        html += phase2Card("Live feed", esc(live.alert_feed || "unknown"),
+            (live.fresh_alerts || 0) + " fresh / " + (live.stale_alerts || 0) +
+            " stale alert(s); " + (live.incident_count || 0) + " incident(s); chain " +
+            (live.audit_chain_ok ? "intact" : "BROKEN"));
     } else {
         html += phase2Card("Live feed", "unavailable", "detector not reporting");
     }
 
     var audit = d.audit;
     if (audit && !audit.error) {
-        html += phase2Card("Audit chain", esc(audit.status || "unknown"),
-            (audit.entries || 0) + " chained incident record(s)");
+        html += phase2Card("Audit chain",
+            audit.incident_log_present ? (audit.ok ? "intact" : "BROKEN") : "no log yet",
+            (audit.records || 0) + " chained incident record(s)");
     }
 
     var posture = d.posture;
-    if (posture && !posture.error) {
-        html += phase2Card("Kubernetes posture", String(posture.score) + "/100 (" + esc(posture.grade) + ")",
-            (posture.failed || 0) + " failing check(s) of " + (posture.checks || 0));
+    if (posture && !posture.error && posture.checks) {
+        var groups = Object.keys(posture.checks).length;
+        var failing = (posture.failed_checks || []).length;
+        html += phase2Card("Kubernetes posture", posture.passed ? "PASS" : "FAIL",
+            groups + " check group(s), " + failing + " failing" +
+            (failing ? ": " + esc((posture.failed_checks || []).join(", ")) : ""));
     } else {
         html += phase2Card("Kubernetes posture", "unavailable", "no manifests provided");
     }
@@ -839,11 +847,12 @@ function renderPhase2() {
     }
 
     var supply = d.supply;
-    if (supply && !supply.error) {
-        html += phase2Card("Supply-chain gate", esc(supply.verdict || "unknown"),
+    if (supply && !supply.error && supply.available) {
+        html += phase2Card("Supply-chain gate", esc(supply.verdict || supply.status || "see report"),
             "image scan and provenance checks");
     } else {
-        html += phase2Card("Supply-chain gate", "not run", "no scan summary yet");
+        html += phase2Card("Supply-chain gate", "not run",
+            (supply && supply.reason) ? esc(supply.reason) : "no scan summary yet");
     }
 
     wrap.innerHTML = html;
@@ -857,12 +866,14 @@ function renderPhase2() {
         } else {
             cases.forEach(function (c) {
                 var tr = document.createElement("tr");
-                var techniques = (c.mitre_techniques || []).join(", ");
-                tr.innerHTML = "<td>" + esc(c.incident_id || c.rule_id || "?") + "</td>" +
-                    "<td>" + esc(c.rule_id || "") + "</td>" +
+                var technique = (c.mitre && c.mitre.technique) ? c.mitre.technique : "-";
+                var when = (c.incident_time || "").replace("T", " ").slice(0, 19);
+                tr.innerHTML = "<td>" + esc(c.fingerprint || "?") + "</td>" +
+                    "<td>" + esc(c.rule || "") + "</td>" +
                     "<td>" + esc(c.severity || "") + "</td>" +
-                    "<td>" + esc(c.timestamp || "") + "</td>" +
-                    "<td>" + esc(techniques || "-") + "</td>";
+                    "<td>" + esc(c.result || "") + "</td>" +
+                    "<td>" + esc(when) + "</td>" +
+                    "<td>" + esc(technique) + "</td>";
                 tbody.appendChild(tr);
             });
         }
@@ -895,4 +906,4 @@ if (typeof window !== "undefined" && window.addEventListener) {
         var el = document.getElementById(id);
         if (el) { el.addEventListener("click", refreshPhase2); }
     });
-}
+        }
