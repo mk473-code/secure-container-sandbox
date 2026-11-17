@@ -54,9 +54,10 @@ been exercised on Windows, a live cluster, a registry or AWS.
   timestamps or made-up accuracy are substituted.
 - Multiple namespaces can be explicitly allowlisted. Multiple workloads in one
   namespace remain rejected as ambiguous. No scope expansion is automatic.
-- Optional notifications are not implemented. A configured, disabled-by-default
-  outbox and transport with bounded retry would be feasible follow-up engineering;
-  actual disclosure still needs operator-approved recipients/destinations.
+- Disabled-by-default local notification planning/outbox is implemented and tested.
+  External transport, recipient configuration, retries and delivery receipts are
+  not implemented. Actual disclosure still needs operator-approved recipients,
+  destinations and content; local queue presence is not delivery.
 - Policy simulations are synthetic and temporary. No real attack evidence exists.
   Windows scripts have not run on Windows. Linux local tests do not prove that.
 
