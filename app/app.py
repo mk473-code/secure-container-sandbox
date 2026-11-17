@@ -22,6 +22,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 from flask import Flask, jsonify, send_from_directory
 
 import app.api as api_module
+import app.api_phase2 as api_phase2_module
 
 # Static website assets are baked into the image at /website. When running
 # directly on the host (outside the container, e.g. `python app/app.py`),
@@ -99,6 +100,9 @@ def create_app():
     # Read-only dashboard API (Phase 1) — see app/api.py. This adds the
     # /api/* read-only endpoints without modifying any security module.
     api_module.register_api(app)
+    # Phase 2 read-only dashboard API (Layer 8) - additive blueprint; see
+    # app/api_phase2.py. Phase 1 routes are unchanged.
+    api_phase2_module.register_phase2_api(app)
 
     return app
 
@@ -110,4 +114,3 @@ app = create_app()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
-
