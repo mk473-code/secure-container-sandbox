@@ -39,3 +39,15 @@ Main guidance should present one checkpoint at a time, not all commands at once.
 - https://falco.org/docs/troubleshooting/performance/
 - https://github.com/falcosecurity/rules/releases/tag/falco-rules-5.2.0
 - https://helm.sh/docs/helm/helm_list/
+
+## Actual restoration and first detection attempt
+
+November 17 operator evidence: namespace created/labeled, BTF and CRI socket present on both nodes. Initial Helm wait timed out; preserved artifacts eventually installed, DaemonSet rolled out and both pods became Ready. Falco 0.45.2 opened modern BPF syscall capture on both. The custom rule warning is only an unused list, not a failed rule; no rollout is needed just to remove it. Root-PID BPF iterators being disabled is a supported fallback, not proof capture is disabled. No hostPID change is recommended.
+
+An explicitly approved no-op shell test exited 0 at 10:43:49 UTC. No matching event is demonstrated: worker sensor log contained only 28 startup lines ending 10:36:38 UTC, so no post-test output existed in that read. Automatic response remains off. This is not detection acceptance.
+
+CRI list reported digest-only image/imageRef but a named userSpecifiedImage. Pinned container plugin 0.7.6 does not use userSpecifiedImage for imageRepo; it may fall back to three legacy runtimeSpec annotations. `scripts/check-cri-image.py` reads only one exact container through crictl inspect and prints a small image-selection summary. Raw inspect can include secrets, so it is held in local process memory only and never printed/written; errors are fixed summaries. The helper does not change resources or repeat simulation. A positive image candidate still is not proof of live Falco cache/capture. Source: https://raw.githubusercontent.com/falcosecurity/plugins/plugins/container/v0.7.6/plugins/container/go-worker/pkg/container/cri.go .
+
+The actual laptop image diagnostic found a named ContainerStatus image and legacy fallback matching the image-substring rule. The digest-only mismatch hypothesis is unsupported for that container. No sensor rule change or test repeat follows from it. `scripts/check-falco-wiring.py` next checks exact current app/sensor placement, privately reads only the app PID from CRI and compares its cgroup identity/visibility through the sensor proc mount. It prints booleans only, not raw process/cgroup/inspect contents. It cannot prove event capture.
+
+Unused-list declaration is removed in the reviewed values source after the first live startup warning. Active macro/rule conditions, priorities and output fields are unchanged; original Phase 1 rules remain untouched. This source cleanup has NOT been rolled into the running sensors and does not justify an immediate Helm upgrade. No genuine detection or enforcement claim is made.
