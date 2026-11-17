@@ -240,7 +240,9 @@ to the chosen bucket/prefix (`s3:PutObject`, `s3:GetObject`/HeadObject and bucke
 inspection); use the existing CloudWatch policy only if that feature is enabled.
 Confirm final permission scope with your AWS account administrator.
 
-Scheduled sync, notifications and cloud report publishing are not enabled.
+Scheduled sync, external notification delivery and cloud report publishing are not enabled.
+A disabled local-only notification outbox is implemented; see `NOTIFICATIONS.md`.
+It has no transport or recipient configuration and never claims delivery.
 They can disclose security data or incur costs and need deliberate configuration.
 
 ## Retained multi-source analysis
@@ -272,6 +274,7 @@ Admin: `SCS_ADMIN_TOKEN`; analyst reads: `SCS_ANALYST_TOKEN`.
 | GET | /incidents/{event_id} | Incident, related event evidence and notes |
 | POST | /incidents/{event_id}/notes | Admin-only note/lifecycle state, audited |
 | GET | /audit?head= | Records and chain/checkpoint verification |
+| GET | /notifications | Local plans/unresolved claims; no transport or sends |
 | GET | /reconciliation | Read-only claim/evidence review; no retries |
 | GET | /analysis | Deterministic advisory-only investigation summary |
 | GET | /supply-chain | Retained sanitized scanner/SBOM reports, no automatic scan |
