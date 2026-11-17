@@ -1,0 +1,12 @@
+{
+  "conditions": "Linux Python Flask in-process test client, 100 sequential empty-state GET /api/v2/overview, rate limiting disabled",
+  "requests": 100,
+  "median_ms": 0.6166629999881934,
+  "p95_ms": 0.714377000008426,
+  "cpu_seconds": 0.06589874900000002,
+  "python_peak_allocated_bytes": 374405,
+  "storage_bytes": 0,
+  "live_detection_accuracy": null,
+  "false_positive_rate": null,
+  "limitations": "No real network, concurrent users, Docker, Falco, Kubernetes or AWS. Not laptop memory usage or end-to-end detection latency."
+}
