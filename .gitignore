@@ -79,3 +79,7 @@ logs/
 
 # Phase 8: RBAC token config (never committed - local operator secret)
 monitoring/rbac-config.json
+
+
+# Stage 19: notification config (never committed - local operator secret)
+monitoring/notify-config.json
