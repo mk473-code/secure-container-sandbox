@@ -216,3 +216,9 @@ def posture():
 def reconciliation():
     from phase2.reconcile import inspect
     return jsonify(inspect(data_root()))
+
+
+@bp.get('/notifications')
+def notifications():
+    from phase2.notifications import inspect
+    return jsonify(inspect(data_root()))
