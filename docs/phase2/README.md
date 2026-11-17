@@ -89,7 +89,8 @@ validating the existing suite on the configured laptop.
 Falco detection demonstration. Synthetic data stays in a temporary directory.
 Tests use fake clusters for enforcement; that is test isolation, not a live claim.
 
-See `VALIDATION.md` for measured results and `LIVE_VALIDATION.md` for what remains.
+See `SPEC_RECONCILIATION.md` for full-scope unfinished engineering,
+`VALIDATION.md` for measured results and `LIVE_VALIDATION.md` for what remains.
 
 ## Runtime worker
 
@@ -102,6 +103,10 @@ A genuine Falco stream can be piped to the management worker:
 ```text
 kubectl --context YOUR_EXISTING_CONTEXT -n monitoring logs -f YOUR_FALCO_POD -c falco --since=30s | python -m phase2.worker
 ```
+
+The live response path also serializes per namespace across processes and requires
+resource-version/current-replica scale preconditions. Actual target and replacement
+pod security contexts/images are checked, not only the Deployment template.
 
 This is dry-run by default and never touches the cluster. It rejects timestamps
 older than 120 seconds or more than 10 seconds in the future. Avoid replaying
