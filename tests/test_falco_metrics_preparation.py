@@ -70,6 +70,12 @@ class MetricsPreparationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '^command failed or returned too much data$'):
                 m.read(['helm'])
 
+    def test_helm4_list_has_no_removed_all_flag(self):
+        for filename in ('prepare-falco-metrics.py', 'observe-falco-metrics.py'):
+            text = (Path(spec.origin).parent / filename).read_text()
+            self.assertNotIn("['list', '--all'", text)
+            self.assertIn("['list', '--filter', '^falco$'", text)
+
     def test_no_helm_mutation(self):
         text = Path(spec.origin).read_text()
         self.assertNotIn("['upgrade'", text)
