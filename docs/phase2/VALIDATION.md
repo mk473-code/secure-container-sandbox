@@ -70,3 +70,13 @@ Windows traversal/alternate-stream names, duplicate entries, malformed/bounded
 archives, independent checksum requirement and verified-byte staged restore.
 No real laptop backup, cluster rollback or cloud recovery is claimed. The symlink
 and historical-shell checks explicitly skip if the host cannot support them.
+
+## Read-only identity correlation follow-up
+
+269 applicable tests pass. Fourteen mock-cluster collector tests cover full immutable
+ID matching, read-only call scope, short/missing/conflicting IDs, context/namespace,
+stale events, UID/name conflicts, container start time, termination, ambiguity and
+worker-retained correlation evidence. Two enforcement regressions require a full
+current container ID and reject a restarted-container mismatch. All cluster data
+is fixture evidence. Actual Falco field availability and Windows/Kind compatibility
+remain unverified; no new setup or live read was performed here.
