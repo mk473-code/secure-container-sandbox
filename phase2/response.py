@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from phase2.events import normalize, validate_fresh
+from phase2.events import normalize, validate_fresh, parse_time
 from phase2.storage import Audit, Claims, append_jsonl, utcnow, file_lock, digest
 
 
@@ -129,7 +129,16 @@ class Engine:
         actual = [c for c in pod.get('spec', {}).get('containers', []) if c.get('name') == w['container']]
         if len(actual) != 1 or actual[0].get('image') != target[0]['image']:
             raise ValueError('actual_pod_image_mismatch')
+        from phase2.collector import full_id
+        identifier = full_id(event.get('container_id'))
+        live_status = [c for c in pod.get('status', {}).get('containerStatuses', []) if c.get('name') == w['container']]
+        if len(live_status) != 1 or full_id(live_status[0].get('containerID')) != identifier:
+            raise ValueError('live_container_id_mismatch')
+        started = live_status[0].get('state', {}).get('running', {}).get('startedAt')
+        if not started or parse_time(event['time']) < parse_time(started):
+            raise ValueError('event_does_not_match_current_container_lifetime')
         if not dep['metadata'].get('resourceVersion'):
+
             raise ValueError('deployment_resource_version_required')
         return w, pod, dep, rs_ref['uid']
 
