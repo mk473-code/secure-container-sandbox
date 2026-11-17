@@ -120,7 +120,8 @@ def collect(stream, alert_log=detector.DEFAULT_ALERT_LOG,
             incident_log=response.DEFAULT_INCIDENT_LOG, *, dry_run=False,
             respond=True, on_incident=None, watermark_path=None,
             heartbeat_path=None, collection_configured=False,
-            end_heartbeat=True, on_error=None, should_stop=None) -> dict:
+            end_heartbeat=True, on_error=None, should_stop=None,
+            config=None) -> dict:
     """Consume a Falco event stream continuously.
 
     Every sandbox alert is logged; every FRESH alert also goes through
@@ -168,7 +169,7 @@ def collect(stream, alert_log=detector.DEFAULT_ALERT_LOG,
                 and event_dt < watermark_dt:
             stats["replayed_events"] += 1
             continue
-        alert = detector.classify_event(event)
+        alert = detector.classify_event(event, config=config)
         if alert is not None:
             # Provenance: an origin the input already carries (e.g.
             # attack-lab content replayed through the pipe) is retained;
@@ -188,7 +189,8 @@ def collect(stream, alert_log=detector.DEFAULT_ALERT_LOG,
                 stats["stale_alerts"] += 1
             if respond and alert.get("fresh"):
                 _code, incident = response.execute_response(
-                    alert, dry_run=dry_run, incident_log=incident_log)
+                    alert, dry_run=dry_run, incident_log=incident_log,
+                    config=config)
                 stats["responses"] += 1
                 stats["incidents"] += 1
                 if on_incident is not None:
@@ -313,6 +315,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-reconnects", type=int, default=0,
                         help="Stop after this many reconnects "
                              "(0 = forever).")
+    parser.add_argument("--workload-config", type=Path, default=None,
+                        help="Multi-workload config JSON (absent = the "
+                             "historical single-workload behavior).")
     parser.add_argument("--dry-run", action="store_true",
                         help="Plan responses without executing kubectl; "
                              "incidents are still recorded.")
@@ -352,7 +357,12 @@ def main(argv: list[str] | None = None) -> int:
 
     # Only --follow (an explicitly configured source command) counts as
     # a configured Falco collection path; a one-shot stdin pipe does not.
+    config = None
+    if args.workload_config:
+        from monitoring import workload_config
+        config = workload_config.load_config(args.workload_config)
     kwargs = dict(dry_run=args.dry_run, respond=not args.no_respond,
+                  config=config,
                   on_incident=note, watermark_path=watermark_path,
                   heartbeat_path=heartbeat_path,
                   collection_configured=args.follow,
