@@ -27,8 +27,14 @@ python -m pytest tests/ -v --deselect tests/test_security_gate.py::SecurityGateI
 The clone may ask for your GitHub credentials once (the repo is private).
 
 Expected: context is `kind-scs`; sandbox + falco pods Running; the suite
-passes (399 tests with that one deselection - the deselected class of 6
+passes (416 tests with that one deselection - the deselected class of 6
 needs local Docker/Trivy images; run it too if those images exist locally).
+If `kubectl config current-context` prints something else (e.g.
+`docker-desktop`): run `kubectl config get-contexts`; if a `kind-scs`
+entry exists, point kubectl at it with `kubectl config use-context
+kind-scs` (only changes which cluster kubectl talks to - nothing on any
+cluster is modified). If there is no `kind-scs` entry, STOP and recreate
+the Kind cluster before continuing.
 
 ```bash
 python monitoring/attack_lab.py --report monitoring/reports/attack-lab-report.json
@@ -37,6 +43,10 @@ type monitoring\reports\attack-lab-report.json
 
 Expected: "6/6 scenarios passed; chain intact". This is the offline
 integration rehearsal: real detector + real response engine, dry-run.
+Its alert/incident logs go to `monitoring/lab/`, isolated from the live
+store; it refuses to overwrite existing logs unless you pass `--force`.
+This step is OPTIONAL: the same chain is covered by the test suite
+(tests/test_attack_lab.py).
 
 ```bash
 bash scripts/backup-state.sh
@@ -51,10 +61,14 @@ WARNING: starts a long-running process writing alert/incident logs. It
 plans responses but does NOT touch the cluster while --dry-run is set.
 
 ```bash
-kubectl logs -n monitoring -l app.kubernetes.io/name=falco -f | python -m monitoring.collector --dry-run
+python -m monitoring.collector --dry-run --follow --source-cmd "kubectl logs -n monitoring -l app.kubernetes.io/name=falco -f --since=1s"
 ```
 
-Leave this terminal open. Open a second terminal for Step 3.
+Use `--follow`, not a plain pipe: only an explicitly configured source
+counts as a configured Falco collection path, so the dashboard's live
+feed reports `live`. A one-shot `kubectl logs ... | collector` pipe is
+treated as unconfigured by design. Leave this terminal open. Open a
+second terminal for Step 3.
 
 Optional multi-workload policy: copy
 `monitoring/workload-config.sample.json` to
@@ -96,7 +110,7 @@ scale the sandbox deployment to 0 and back to 1. The app restarts. Stop
 the dry-run collector (Ctrl+C) first.
 
 ```bash
-kubectl logs -n monitoring -l app.kubernetes.io/name=falco -f | python -m monitoring.collector
+python -m monitoring.collector --follow --source-cmd "kubectl logs -n monitoring -l app.kubernetes.io/name=falco -f --since=1s"
 ```
 
 ```bash
@@ -169,4 +183,5 @@ python -m ai.analysis
   detection still records the event observationally.
 - Restore state: `bash scripts/restore-state.sh backups/<archive>.tar.gz --dry-run`
   to preview, then with `--force` if you accept overwriting live state.
+
 
