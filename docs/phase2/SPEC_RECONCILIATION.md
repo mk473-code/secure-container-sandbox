@@ -14,9 +14,10 @@ been exercised on Windows, a live cluster, a registry or AWS.
   image, serializes namespace responses and uses conditional scaling. Recovery
   verifies template stability, fresh pod identity, actual pod controls and health.
 - Actual Falco collection/enrichment and genuine recovery remain unverified.
-- The old Phase 1 responder still exists for compatibility. It is NOT hardened by
-  the Phase 2 engine and must not be used for live Phase 2 acceptance. Migrating or
-  disabling that alternate live path is an additional safety integration task.
+- The Phase 1 responder preserves historical APIs and dry-run output, but live
+  enforcement is now unconditionally disabled with a recorded migration result.
+  Its low-level kubectl boundary is retired too. The old replay demo exits before
+  any cluster or attack command, even with its historical dry-run argument.
 - A crash between JSONL, audit and SQLite writes can leave partial evidence. Claims
   prevent automatic response replay; reconciliation, not retry, is required.
 
@@ -28,7 +29,7 @@ been exercised on Windows, a live cluster, a registry or AWS.
 | Container security | Deployment/actual-pod hardening checks, retained configuration, image policy | Actual Docker image/runtime audit, resource monitoring, measured filesystem/capability enforcement |
 | Kubernetes security | Static object/RBAC/exposure audit and opt-in isolated-worker NetworkPolicy | Admission policy implementation, unauthorized-deployment watch, CNI packet probes, cluster-wide contextual posture |
 | Runtime detection | Existing Falco rules retained; normalized fresh worker and dedup | New kernel detections for privilege/network/config changes, trusted UID/container enrichment and verified collector integration |
-| Incident response | Opt-in deterministic fail-closed engine, timeout/failure evidence, recovery checks | Real scope-limited response test, operator rollback tooling, crash reconciliation and old responder migration |
+| Incident response | Opt-in deterministic fail-closed engine, timeout/failure evidence, recovery checks | Real scope-limited response test, operator rollback tooling, crash reconciliation and retired responder operational migration |
 | Investigation intelligence | Event/incident evidence, notes/lifecycle, JSON/CSV/PDF, deterministic advisory, coverage labels, IOC import/match | Rich timelines/correlation UI, collector-populated IP/hash evidence, vulnerability/SBOM integration into risk, periodic reports |
 | Hybrid cloud | Existing S3/CloudWatch code retained; optional explicit health/archive with confirmation/retry | Verified AWS operation, authenticated sync status persistence, scheduling, integration of new audit archives with CloudWatch |
 | Operations dashboard | Original seven cards and authenticated investigation, filters, evidence, honest status, refresh, exports | Full supply-chain/SBOM/posture drill-down, security settings, notifications, resource/latency/trend views |
@@ -58,7 +59,8 @@ been exercised on Windows, a live cluster, a registry or AWS.
 
 ## Next engineering priority
 
-1. Eliminate the legacy responder bypass without losing its historical read/demo API.
+1. Validate the retired responder migration on the laptop; use only Phase 2 for
+   deliberate live response. Historical live/demo behavior is intentionally blocked.
 2. Make storage read/retention limits and interrupted-incident reconciliation explicit
    in code, including tests for large/corrupt files and simultaneous writers.
 3. Add trusted collector metadata and multi-source intelligence integration, keeping
