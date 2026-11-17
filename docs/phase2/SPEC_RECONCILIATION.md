@@ -61,8 +61,9 @@ been exercised on Windows, a live cluster, a registry or AWS.
 
 1. Validate the retired responder migration on the laptop; use only Phase 2 for
    deliberate live response. Historical live/demo behavior is intentionally blocked.
-2. Make storage read/retention limits and interrupted-incident reconciliation explicit
-   in code, including tests for large/corrupt files and simultaneous writers.
+2. Bounded storage and read-only interrupted-incident reconciliation are now implemented
+   and tested. Atomic multi-resource writes, automatic safe archival/rotation and
+   operator-approved recovery remain separate work.
 3. Add trusted collector metadata and multi-source intelligence integration, keeping
    missing evidence a rejection, never a guessed workload identity.
 4. Add notifications only after the core workflow is demonstrated, with disabled
