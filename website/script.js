@@ -787,3 +787,103 @@ if (typeof window !== "undefined" && window.addEventListener) {
 if (!document.querySelector || document.readyState === "complete") {
     refreshAll();
 }
+
+/* ------------------------------------------------------------------ */
+/*  Phase 2: detection -> response -> investigation data              */
+/* ------------------------------------------------------------------ */
+
+function phase2Card(title, value, note) {
+    return '<article class="card"><h4>' + title + '</h4>' +
+        '<p class="p2-value">' + value + '</p>' +
+        (note ? '<p class="ev-note">' + note + '</p>' : '') + '</article>';
+}
+
+function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderPhase2() {
+    var wrap = document.getElementById("phase2-cards");
+    if (!wrap) { return; }
+    var d = window.phase2 || {};
+    var html = "";
+
+    var live = d.live;
+    if (live && !live.error) {
+        html += phase2Card("Live feed", esc(live.state || "unknown"),
+            (live.recent_alerts || 0) + " recent alert(s), " + (live.total_alerts || 0) + " total");
+    } else {
+        html += phase2Card("Live feed", "unavailable", "detector not reporting");
+    }
+
+    var audit = d.audit;
+    if (audit && !audit.error) {
+        html += phase2Card("Audit chain", esc(audit.status || "unknown"),
+            (audit.entries || 0) + " chained incident record(s)");
+    }
+
+    var posture = d.posture;
+    if (posture && !posture.error) {
+        html += phase2Card("Kubernetes posture", String(posture.score) + "/100 (" + esc(posture.grade) + ")",
+            (posture.failed || 0) + " failing check(s) of " + (posture.checks || 0));
+    } else {
+        html += phase2Card("Kubernetes posture", "unavailable", "no manifests provided");
+    }
+
+    var supply = d.supply;
+    if (supply && !supply.error) {
+        html += phase2Card("Supply-chain gate", esc(supply.verdict || "unknown"),
+            "image scan and provenance checks");
+    } else {
+        html += phase2Card("Supply-chain gate", "not run", "no scan summary yet");
+    }
+
+    wrap.innerHTML = html;
+
+    var tbody = document.getElementById("phase2-cases");
+    if (tbody) {
+        tbody.innerHTML = "";
+        var cases = (d.investigation && d.investigation.cases) || [];
+        if (!cases.length) {
+            tbody.innerHTML = '<tr><td colspan="5">No incidents recorded yet.</td></tr>';
+        } else {
+            cases.forEach(function (c) {
+                var tr = document.createElement("tr");
+                var techniques = (c.mitre_techniques || []).join(", ");
+                tr.innerHTML = "<td>" + esc(c.incident_id || c.rule_id || "?") + "</td>" +
+                    "<td>" + esc(c.rule_id || "") + "</td>" +
+                    "<td>" + esc(c.severity || "") + "</td>" +
+                    "<td>" + esc(c.timestamp || "") + "</td>" +
+                    "<td>" + esc(techniques || "-") + "</td>";
+                tbody.appendChild(tr);
+            });
+        }
+    }
+}
+
+function refreshPhase2() {
+    window.phase2 = window.phase2 || {};
+    var d = window.phase2;
+    var jobs = [
+        fetchEndpoint("/api/phase2/live-status", "live"),
+        fetchEndpoint("/api/phase2/audit", "audit"),
+        fetchEndpoint("/api/phase2/posture", "posture"),
+        fetchEndpoint("/api/phase2/supply-chain", "supply"),
+        fetchEndpoint("/api/phase2/investigation", "investigation")
+    ];
+    /* fetchEndpoint writes into shared `data`; mirror keys onto window.phase2 */
+    return Promise.all(jobs).then(function () {
+        ["live", "audit", "posture", "supply", "investigation"].forEach(function (k) {
+            d[k] = data[k];
+        });
+        renderPhase2();
+    });
+}
+
+if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("load", refreshPhase2);
+    ["btn-refresh", "btn-refresh-hero"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) { el.addEventListener("click", refreshPhase2); }
+    });
+}
