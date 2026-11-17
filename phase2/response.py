@@ -224,11 +224,12 @@ class Engine:
                 record['result'] = 'response_failed'
                 record['error'] = type(exc).__name__ + ':' + str(exc)[:200]
                 record['recovery'] = 'Inspect the pinned workload and incident before restoring replicas. No automatic retry.'
-            self.claims.finish(event['event_id'], record['result'])
         record['duration_seconds'] = round(time.monotonic() - started, 6)
         append_jsonl(self.root / 'incidents.jsonl', record)
         self.audit.append('response', 'local-policy-engine', {'namespace': event['namespace'], 'pod': event['pod']},
                           'enforce' if enforce else 'evaluate', record['result'], event['event_id'])
+        if enforce and record['result'] != 'observed_only':
+            self.claims.finish(event['event_id'], record['result'])
         return record
 
 
