@@ -1,0 +1,4 @@
+{"test_id": "fresh_dry_run", "data_kind": "synthetic_fixture", "expected": "dry_run_planned", "actual": "dry_run_planned", "passed": true, "genuine_detection": false, "cluster_modified": false}
+{"test_id": "stale_rejected", "data_kind": "synthetic_fixture", "expected": "stale_event", "actual": "stale_event", "passed": true, "genuine_detection": false, "cluster_modified": false}
+{"test_id": "foreign_rejected", "data_kind": "synthetic_fixture", "expected": "unknown_or_ambiguous_namespace", "actual": "unknown_or_ambiguous_namespace", "passed": true, "genuine_detection": false, "cluster_modified": false}
+{"test_id": "warning_observed", "data_kind": "synthetic_fixture", "expected": "observed_only", "actual": "observed_only", "passed": true, "genuine_detection": false, "cluster_modified": false}
