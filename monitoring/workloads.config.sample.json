@@ -1,0 +1,18 @@
+{
+  "workloads": {
+    "secure-container-sandbox": {
+      "response": "respond",
+      "deployments": ["secure-container-sandbox"],
+      "severity_overrides": {},
+      "_comment": "The sandbox app: full automated response."
+    },
+    "example-staging": {
+      "response": "observe",
+      "deployments": ["example-web"],
+      "severity_overrides": {
+        "Sandbox Package Manager Execution": "CRITICAL"
+      },
+      "_comment": "Example second workload: detect and record, never act."
+    }
+  }
+}
