@@ -75,3 +75,12 @@ monitoring/aws/.secrets/
 # Phase 7: API access logs (generated artifacts, never committed)
 logs/
 
+
+# Phase 2 local security records and state
+/data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.lock
+/dashboard-desktop.png
+/dashboard-mobile.png

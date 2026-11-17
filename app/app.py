@@ -96,9 +96,15 @@ def create_app():
         return send_from_directory(str(WEBSITE_DIR), "script.js")
 
 
+    @app.get("/phase2.js")
+    def phase2_script():
+        return send_from_directory(str(WEBSITE_DIR), "phase2.js")
+
     # Read-only dashboard API (Phase 1) — see app/api.py. This adds the
     # /api/* read-only endpoints without modifying any security module.
     api_module.register_api(app)
+    from phase2.api import bp as phase2_bp
+    app.register_blueprint(phase2_bp)
 
     return app
 
@@ -110,4 +116,3 @@ app = create_app()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
-
