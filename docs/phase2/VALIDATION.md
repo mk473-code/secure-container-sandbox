@@ -97,3 +97,11 @@ metrics, exclusion of dry-runs, duration/clock validity, UID-only groups, exact-
 timelines and lifecycle ordering, with authenticated API checks. Browser smoke
 clicks retained metrics and verifies null empty success fraction. No new live
 latency, accuracy, collector or cluster measurement is claimed.
+
+## Retained report drill-down follow-up
+
+296 applicable tests pass. Added an authenticated read regression proving scan
+and cluster operations are not called and source/window/fetch metadata is exposed.
+Actual browser smoke exercises an explicitly synthetic browser-only report fixture,
+including plain-text script-shaped content, without writing fixture scan evidence.
+Normal screenshots still use genuine empty local state, not those fixtures.
