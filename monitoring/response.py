@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Automated incident response for the Secure Container Sandbox (Module 5).
+"""Historical incident-response compatibility and dry-run API.
+
+Live execution is retired. Use phase2.worker with explicit policy and genuine
+fresh metadata for the guarded Phase 2 workflow. No override restores this path.
+
+Automated incident response for the Secure Container Sandbox (Module 5).
 
 Consumes classified alerts produced by ``monitoring/detector.py``
 (JSON lines on stdin, or a single alert file) and executes a
@@ -82,16 +87,12 @@ def utc_now() -> str:
 
 
 def kubectl(args: list[str], timeout: int = 60) -> tuple[int, str]:
-    """Run a kubectl command; returns (returncode, output)."""
-    cmd = ["kubectl", *args]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout)
-        return proc.returncode, (proc.stdout + proc.stderr).strip()
-    except FileNotFoundError:
-        return 127, "kubectl not found"
-    except subprocess.TimeoutExpired:
-        return 124, f"kubectl timed out: {' '.join(cmd)}"
+    """Retired live execution boundary. Kept as a compatibility symbol.
+
+    Phase 1 lacks freshness, live UID and concurrency guarantees. It must not
+    remain an alternate cluster-write route around the Phase 2 engine.
+    """
+    return 4, "Legacy live responder retired; use python -m phase2.worker (dry-run default)."
 
 
 def workload_scope(alert: dict) -> dict | None:
@@ -256,7 +257,15 @@ def execute_response(alert: dict, dry_run: bool,
         write_incident(incident, incident_log)
         return 0, incident
 
-    # --- CRITICAL: isolate -> replace -> verify ---------------------------
+    if not dry_run:
+        record_step(incident, "migration", "blocked",
+                    "Legacy live response is retired. Use phase2.worker with fresh "
+                    "genuine metadata and explicit Phase 2 policy; no cluster command ran.")
+        incident["result"] = "legacy_enforcement_disabled"
+        write_incident(incident, incident_log)
+        return 4, incident
+
+    # --- Historical dry-run plan only ------------------------------------
     try:
         ok, detail = isolate_workload(scope, dry_run)
         record_step(incident, "isolate", "ok" if ok else "failed", detail)
