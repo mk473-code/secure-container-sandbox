@@ -915,16 +915,19 @@ function renderPhase2() {
         tbody.innerHTML = "";
         var cases = (d.investigation && d.investigation.cases) || [];
         if (!cases.length) {
-            tbody.innerHTML = '<tr><td colspan="5">No incidents recorded yet.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7">No incidents recorded yet.</td></tr>';
         } else {
             cases.forEach(function (c) {
                 var tr = document.createElement("tr");
                 var technique = (c.mitre && c.mitre.technique) ? c.mitre.technique : "-";
                 var when = (c.incident_time || "").replace("T", " ").slice(0, 19);
+                var lifecycle = (c.lifecycle && c.lifecycle.status) ? c.lifecycle.status : "new";
+                var noteCount = (c.lifecycle && c.lifecycle.notes) ? c.lifecycle.notes : 0;
                 tr.innerHTML = "<td>" + esc(c.fingerprint || "?") + "</td>" +
                     "<td>" + esc(c.rule || "") + "</td>" +
                     "<td>" + esc(c.severity || "") + "</td>" +
                     "<td>" + esc(c.result || "") + "</td>" +
+                    "<td>" + esc(lifecycle) + (noteCount ? " (" + noteCount + " notes)" : "") + "</td>" +
                     "<td>" + esc(when) + "</td>" +
                     "<td>" + esc(technique) + "</td>";
                 tbody.appendChild(tr);
