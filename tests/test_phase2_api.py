@@ -60,6 +60,15 @@ class ApiTests(unittest.TestCase):
         result = self.client.get('/api/v2/export/events', headers=self.analyst)
         self.assertEqual(result.headers['X-SCS-Record-Window'], 'latest-1000-per-log')
 
+    def test_retained_supply_and_posture_feed_risk(self):
+        append_jsonl(self.root / 'supply-chain.jsonl', {'mode': 'image', 'target': 'fixture', 'available': True,
+                    'result': 'BLOCK', 'vulnerabilities': [{'VulnerabilityID': 'fixture', 'Severity': 'HIGH'}]})
+        append_jsonl(self.root / 'posture.jsonl', {'violations': [{'reason': 'fixture'}]})
+        result = self.client.get('/api/v2/overview', headers=self.analyst).json['analytics']
+        self.assertEqual(result['risk']['factors']['known_vulnerabilities'], 5)
+        self.assertEqual(result['risk']['factors']['policy_violations'], 5)
+        self.assertEqual(result['evidence_sources']['assessed_scan_targets'], 1)
+
     def test_admin_writes_only(self):
         r = self.client.post('/api/v2/threat-intelligence', headers=self.analyst, json=[])
         self.assertEqual(r.status_code, 403)
@@ -129,7 +138,7 @@ class ApiTests(unittest.TestCase):
     def test_secret_not_returned(self):
         with patch('phase2.supply.shutil.which', return_value='/trivy'), patch('phase2.supply.subprocess.run') as run:
             run.return_value.returncode = 0
-            run.return_value.stdout = json.dumps({'Results': [{'Secrets': [{'Match': 'DO-NOT-EXPOSE'}]}]})
+            run.return_value.stdout = json.dumps({'SchemaVersion': 2, 'ArtifactName': 'fixture', 'Results': [{'Target': 'fixture', 'Class': 'secret', 'Secrets': [{'Match': 'DO-NOT-EXPOSE'}]}]})
             report = trivy_scan('.')
             self.assertNotIn('DO-NOT-EXPOSE', json.dumps(report))
             self.assertEqual(report['result'], 'BLOCK')
