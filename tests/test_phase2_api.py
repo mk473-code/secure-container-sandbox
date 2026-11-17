@@ -42,6 +42,24 @@ class ApiTests(unittest.TestCase):
         self.assertFalse(r.json['capabilities']['live_cluster_verified'])
         self.assertEqual(r.headers['Cache-Control'], 'no-store')
 
+    def test_reconciliation_requires_auth_and_is_read_only(self):
+        self.assertEqual(self.client.get('/api/v2/reconciliation').status_code, 401)
+        result = self.client.get('/api/v2/reconciliation', headers=self.analyst)
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(result.json['read_only'])
+        self.assertFalse(result.json['automatic_retry'])
+
+    def test_storage_cap_returns_unavailable_not_zero(self):
+        append_jsonl(self.root / 'events.jsonl', {'output': 'test'})
+        with patch('phase2.storage.MAX_LOG_BYTES', 1):
+            result = self.client.get('/api/v2/overview', headers=self.analyst)
+        self.assertEqual(result.status_code, 503)
+        self.assertNotIn('analytics', result.json)
+
+    def test_export_window_disclosed(self):
+        result = self.client.get('/api/v2/export/events', headers=self.analyst)
+        self.assertEqual(result.headers['X-SCS-Record-Window'], 'latest-1000-per-log')
+
     def test_admin_writes_only(self):
         r = self.client.post('/api/v2/threat-intelligence', headers=self.analyst, json=[])
         self.assertEqual(r.status_code, 403)
