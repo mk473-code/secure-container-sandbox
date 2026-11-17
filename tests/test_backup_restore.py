@@ -1,7 +1,8 @@
 """Stage 20: disaster-recovery backup/restore script tests.
 
 Runs the real shell scripts against a temporary STATE_ROOT so no repo
-state is touched. Skipped automatically on platforms without bash/tar.
+state is touched. Skipped automatically on platforms without a usable
+bash and tar.
 """
 
 import json
@@ -20,7 +21,74 @@ REPO = Path(__file__).resolve().parents[1]
 BACKUP = REPO / "scripts" / "backup-state.sh"
 RESTORE = REPO / "scripts" / "restore-state.sh"
 
-HAVE_SHELL = shutil.which("bash") and shutil.which("tar")
+
+def _path_candidates(name):
+    """Every PATH entry matching name (PATHEXT-aware on Windows)."""
+    exts = [""]
+    if os.name == "nt":
+        exts += os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if not d:
+            continue
+        for ext in exts:
+            p = os.path.join(d, name + ext)
+            if os.path.isfile(p):
+                yield p
+
+
+def _bash_works(path):
+    try:
+        r = subprocess.run([path, "-c", "exit 0"],
+                           capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def find_bash():
+    """Locate a bash that can actually run the platform's scripts.
+
+    On Windows, PATH usually lists the WSL launcher
+    (C:\\Windows\\System32\\bash.exe) ahead of Git Bash. The launcher
+    either fails outright (WSL not installed) or drops into a WSL
+    filesystem where the Windows paths these tests pass do not exist.
+    Prefer a Git for Windows bash and skip the WSL launcher; on
+    Linux/macOS the plain PATH lookup is used.
+    """
+    candidates = []
+    if os.name == "nt":
+        for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            base = os.environ.get(var)
+            if base:
+                candidates.append(os.path.join(base, "Git", "bin", "bash.exe"))
+        candidates += [p for p in _path_candidates("bash")
+                       if "\\system32\\" not in p.lower().replace("/", "\\")]
+    else:
+        candidates += list(_path_candidates("bash"))
+    for cand in candidates:
+        if _bash_works(cand):
+            return cand
+    return None
+
+
+def _bash_has(cmd):
+    if not BASH:
+        return False
+    try:
+        r = subprocess.run([BASH, "-c", "command -v " + cmd],
+                           capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def _posix(p):
+    """Path -> forward-slash form; backslashes break bash argument parsing."""
+    return str(p).replace("\\", "/")
+
+
+BASH = find_bash()
+HAVE_SHELL = BASH is not None and _bash_has("tar")
 
 
 def run(script, *args, env_extra=None, cwd=None):
@@ -28,12 +96,12 @@ def run(script, *args, env_extra=None, cwd=None):
     if env_extra:
         env.update(env_extra)
     return subprocess.run(
-        ["bash", str(script), *args],
+        [BASH, _posix(script), *[_posix(a) for a in args]],
         capture_output=True, text=True, env=env, cwd=cwd,
     )
 
 
-@unittest.skipUnless(HAVE_SHELL, "needs bash and tar")
+@unittest.skipUnless(HAVE_SHELL, "needs a working bash and tar")
 class BackupRestoreTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="dr-test-"))
@@ -51,7 +119,7 @@ class BackupRestoreTestCase(unittest.TestCase):
         (self.root / "monitoring" / "collector.watermark").write_text("2026-11-17T00:00:00Z\n")
 
     def env(self):
-        return {"STATE_ROOT": str(self.root)}
+        return {"STATE_ROOT": _posix(self.root)}
 
     def test_backup_creates_verified_archive_and_manifest(self):
         dest = self.tmp / "backups"
@@ -72,7 +140,7 @@ class BackupRestoreTestCase(unittest.TestCase):
     def test_backup_fails_cleanly_when_no_state(self):
         empty = self.tmp / "empty-repo"
         empty.mkdir()
-        r = run(BACKUP, env_extra={"STATE_ROOT": str(empty)})
+        r = run(BACKUP, env_extra={"STATE_ROOT": _posix(empty)})
         self.assertEqual(r.returncode, 1)
         self.assertIn("nothing to back up", r.stderr)
 
