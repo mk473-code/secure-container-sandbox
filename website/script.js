@@ -910,29 +910,114 @@ function renderPhase2() {
 
     wrap.innerHTML = html;
 
+    window.phase2Cases = (d.investigation && d.investigation.cases) || [];
+    renderCaseTable();
+    renderAlertPanel();
+}
+
+function caseMatchesFilter(c, text, severity) {
+    if (severity && (c.severity || "").toLowerCase() !== severity) { return false; }
+    if (!text) { return true; }
+    var hay = [c.fingerprint, c.rule, c.severity, c.result,
+               (c.lifecycle && c.lifecycle.status) || "",
+               (c.mitre && c.mitre.technique) || ""].join(" ").toLowerCase();
+    return hay.indexOf(text) !== -1;
+}
+
+function renderCaseTable() {
     var tbody = document.getElementById("phase2-cases");
-    if (tbody) {
-        tbody.innerHTML = "";
-        var cases = (d.investigation && d.investigation.cases) || [];
-        if (!cases.length) {
-            tbody.innerHTML = '<tr><td colspan="7">No incidents recorded yet.</td></tr>';
-        } else {
-            cases.forEach(function (c) {
-                var tr = document.createElement("tr");
-                var technique = (c.mitre && c.mitre.technique) ? c.mitre.technique : "-";
-                var when = (c.incident_time || "").replace("T", " ").slice(0, 19);
-                var lifecycle = (c.lifecycle && c.lifecycle.status) ? c.lifecycle.status : "new";
-                var noteCount = (c.lifecycle && c.lifecycle.notes) ? c.lifecycle.notes : 0;
-                tr.innerHTML = "<td>" + esc(c.fingerprint || "?") + "</td>" +
-                    "<td>" + esc(c.rule || "") + "</td>" +
-                    "<td>" + esc(c.severity || "") + "</td>" +
-                    "<td>" + esc(c.result || "") + "</td>" +
-                    "<td>" + esc(lifecycle) + (noteCount ? " (" + noteCount + " notes)" : "") + "</td>" +
-                    "<td>" + esc(when) + "</td>" +
-                    "<td>" + esc(technique) + "</td>";
-                tbody.appendChild(tr);
-            });
-        }
+    if (!tbody) { return; }
+    var cases = window.phase2Cases || [];
+    var filterEl = document.getElementById("case-filter");
+    var sevEl = document.getElementById("case-severity-filter");
+    var countEl = document.getElementById("case-filter-count");
+    var text = filterEl ? filterEl.value.trim().toLowerCase() : "";
+    var severity = sevEl ? sevEl.value : "";
+
+    if (sevEl && sevEl.options.length <= 1) {
+        var seen = {};
+        cases.forEach(function (c) {
+            var sev = (c.severity || "").toLowerCase();
+            if (sev && !seen[sev]) {
+                seen[sev] = true;
+                var opt = document.createElement("option");
+                opt.value = sev; opt.textContent = sev;
+                sevEl.appendChild(opt);
+            }
+        });
+    }
+
+    var visible = cases.filter(function (c) {
+        return caseMatchesFilter(c, text, severity);
+    });
+    if (countEl) {
+        countEl.textContent = cases.length
+            ? visible.length + " of " + cases.length + " case(s)" : "";
+    }
+
+    tbody.innerHTML = "";
+    if (!cases.length) {
+        tbody.innerHTML = '<tr><td colspan="7">No incidents recorded yet.</td></tr>';
+        return;
+    }
+    if (!visible.length) {
+        tbody.innerHTML = '<tr><td colspan="7">No cases match the current filter.</td></tr>';
+        return;
+    }
+    visible.forEach(function (c) {
+        var tr = document.createElement("tr");
+        var technique = (c.mitre && c.mitre.technique) ? c.mitre.technique : "-";
+        var when = (c.incident_time || "").replace("T", " ").slice(0, 19);
+        var lifecycle = (c.lifecycle && c.lifecycle.status) ? c.lifecycle.status : "new";
+        var noteCount = (c.lifecycle && c.lifecycle.notes) ? c.lifecycle.notes : 0;
+        tr.innerHTML = "<td>" + esc(c.fingerprint || "?") + "</td>" +
+            "<td>" + esc(c.rule || "") + "</td>" +
+            "<td>" + esc(c.severity || "") + "</td>" +
+            "<td>" + esc(c.result || "") + "</td>" +
+            "<td>" + esc(lifecycle) + (noteCount ? " (" + noteCount + " notes)" : "") + "</td>" +
+            "<td>" + esc(when) + "</td>" +
+            "<td>" + esc(technique) + "</td>";
+        tbody.appendChild(tr);
+    });
+}
+
+function renderAlertPanel() {
+    var panel = document.getElementById("alert-panel");
+    if (!panel) { return; }
+    var d = window.phase2 || {};
+    var risk = d.risk;
+    if (!risk || risk.error) {
+        panel.textContent = "Risk feed unavailable; nothing to show.";
+        return;
+    }
+    var events = risk.top_events || [];
+    if (!events.length) {
+        panel.textContent = "No scored events yet. " +
+            (risk.trend ? "Trend: " + risk.trend.direction + "." : "");
+        return;
+    }
+    panel.innerHTML = "";
+    var trendNote = risk.trend
+        ? "trend " + risk.trend.direction +
+          (risk.trend.delta != null ? " (" + risk.trend.delta + ")" : "")
+        : "";
+    events.forEach(function (e) {
+        var item = document.createElement("div");
+        item.className = "alert-item";
+        var prov = (e.breakdown && e.breakdown.provenance_label) || "unknown";
+        item.innerHTML = '<span class="alert-score">' + esc(String(e.score)) +
+            '</span><span class="alert-prov ' + esc(prov) + '">' + esc(prov) +
+            '</span><span>event ' + esc(String(e.id)) +
+            (e.breakdown && e.breakdown.synthetic_scaled ? " (down-scaled test data)" : "") +
+            '</span>';
+        panel.appendChild(item);
+    });
+    if (trendNote) {
+        var note = document.createElement("div");
+        note.className = "filter-count";
+        note.textContent = "Composite risk " + trendNote +
+            " (24h window vs previous; synthetic events down-scaled).";
+        panel.appendChild(note);
     }
 }
 
@@ -947,11 +1032,12 @@ function refreshPhase2() {
         fetchEndpoint("/api/phase2/investigation", "investigation"),
         fetchEndpoint("/api/phase2/analysis", "analysis"),
         fetchEndpoint("/api/phase2/threat-intel", "threatintel"),
-        fetchEndpoint("/api/phase2/analytics", "analytics")
+        fetchEndpoint("/api/phase2/analytics", "analytics"),
+        fetchEndpoint("/api/phase2/risk", "risk")
     ];
     /* fetchEndpoint writes into shared `data`; mirror keys onto window.phase2 */
     return Promise.all(jobs).then(function () {
-        ["live", "audit", "posture", "supply", "investigation", "analysis", "threatintel", "analytics"].forEach(function (k) {
+        ["live", "audit", "posture", "supply", "investigation", "analysis", "threatintel", "analytics", "risk"].forEach(function (k) {
             d[k] = data[k];
         });
         renderPhase2();
@@ -960,6 +1046,12 @@ function refreshPhase2() {
 
 if (typeof window !== "undefined" && window.addEventListener) {
     window.addEventListener("load", refreshPhase2);
+    window.addEventListener("load", function () {
+        var f = document.getElementById("case-filter");
+        var sev = document.getElementById("case-severity-filter");
+        if (f) { f.addEventListener("input", renderCaseTable); }
+        if (sev) { sev.addEventListener("change", renderCaseTable); }
+    });
     ["btn-refresh", "btn-refresh-hero"].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) { el.addEventListener("click", refreshPhase2); }

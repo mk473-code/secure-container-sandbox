@@ -288,7 +288,17 @@
         <h2 id="phase2-title">Runtime Security (Phase 2)</h2>
         <p class="section-lead">Live detection, automated response, Kubernetes posture, supply-chain gate results and the incident investigation record.</p>
         <div id="phase2-cards" class="card-grid"></div>
+        <h3>Recent risk events</h3>
+        <p class="section-lead">Highest composite-risk events, with provenance. Synthetic (attack-lab) events are down-scaled and labeled; unlabeled provenance is never shown as real.</p>
+        <div id="alert-panel" class="alert-panel">Loading&hellip;</div>
         <h3>Incident cases</h3>
+        <div class="table-controls">
+            <input id="case-filter" type="search" placeholder="Filter cases (rule, severity, fingerprint, MITRE, lifecycle)&hellip;" aria-label="Filter cases">
+            <select id="case-severity-filter" aria-label="Filter by severity">
+                <option value="">All severities</option>
+            </select>
+            <span id="case-filter-count" class="filter-count" aria-live="polite"></span>
+        </div>
         <table class="data-table" id="phase2-cases-table">
             <thead>
                 <tr><th>Fingerprint</th><th>Rule</th><th>Severity</th><th>Result</th><th>Lifecycle</th><th>Time (UTC)</th><th>MITRE technique</th></tr>
