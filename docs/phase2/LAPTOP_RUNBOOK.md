@@ -61,7 +61,7 @@ WARNING: starts a long-running process writing alert/incident logs. It
 plans responses but does NOT touch the cluster while --dry-run is set.
 
 ```bash
-python -m monitoring.collector --dry-run --follow --source-cmd "kubectl logs -n monitoring -l app.kubernetes.io/name=falco -f --since=1s"
+python -m monitoring.collector --dry-run --follow --source-cmd "kubectl --context kind-scs logs -n monitoring -l app.kubernetes.io/name=falco -f --since=1s"
 ```
 
 Use `--follow`, not a plain pipe: only an explicitly configured source
@@ -110,8 +110,13 @@ scale the sandbox deployment to 0 and back to 1. The app restarts. Stop
 the dry-run collector (Ctrl+C) first.
 
 ```bash
-python -m monitoring.collector --follow --source-cmd "kubectl logs -n monitoring -l app.kubernetes.io/name=falco -f --since=1s"
+SCS_KUBECTL_CONTEXT=kind-scs python -m monitoring.collector --follow --source-cmd "kubectl --context kind-scs logs -n monitoring -l app.kubernetes.io/name=falco -f --since=1s"
 ```
+
+`SCS_KUBECTL_CONTEXT` pins every responder kubectl call (scale,
+rollout, verify) to the Kind cluster even if your default context
+changes later; the `--context` in the source command pins the Falco
+stream the same way.
 
 ```bash
 kubectl exec -n secure-container-sandbox deploy/secure-container-sandbox -- sh -c "id"
