@@ -69,6 +69,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result['risk']['factors']['policy_violations'], 5)
         self.assertEqual(result['evidence_sources']['assessed_scan_targets'], 1)
 
+    def test_local_notification_read_requires_auth_and_never_sends(self):
+        self.assertEqual(self.client.get('/api/v2/notifications').status_code, 401)
+        result = self.client.get('/api/v2/notifications', headers=self.analyst)
+        self.assertEqual(result.status_code, 200)
+        self.assertFalse(result.json['transport_implemented'])
+        self.assertEqual(result.json['external_sends'], 0)
+
     def test_admin_writes_only(self):
         r = self.client.post('/api/v2/threat-intelligence', headers=self.analyst, json=[])
         self.assertEqual(r.status_code, 403)
