@@ -250,6 +250,9 @@ class TestReplacementVerification(unittest.TestCase):
 
     def test_legacy_demo_stops_before_any_command(self):
         import subprocess
+        import shutil
+        if not shutil.which('bash'):
+            self.skipTest('bash unavailable; historical shell-demo guard not executed')
         result = subprocess.run(['bash', 'scripts/demo-automated-response.sh', '--dry-run'], capture_output=True, text=True)
         self.assertEqual(result.returncode, 4)
         self.assertIn('no commands executed', result.stderr)
@@ -265,4 +268,3 @@ class TestAlertReading(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
