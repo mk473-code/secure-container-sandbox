@@ -64,11 +64,21 @@ def _falco_event(rule: str, output: str, *, namespace: str = NAMESPACE,
     }
 
 
+ORIGIN = "attack_lab_synthetic"
+
+
 def _detect(event: dict) -> tuple[dict | None, float]:
-    """Run the real detector on one event; return (alert, ms)."""
+    """Run the real detector on one event; return (alert, ms).
+
+    Every alert this lab produces is stamped with provenance so the log,
+    the API and the dashboard can never mistake test traffic for a live
+    Falco feed.
+    """
     start = time.perf_counter()
     parsed = detector.parse_falco_event(json.dumps(event))
     alert = detector.classify_event(parsed) if parsed else None
+    if alert is not None:
+        alert["origin"] = ORIGIN
     return alert, (time.perf_counter() - start) * 1000.0
 
 
