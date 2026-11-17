@@ -38,8 +38,8 @@ Safety properties (per the Phase 2 specification):
 - DRY-RUN mode (``--dry-run``) plans and records every step without
   executing any cluster command.
 
-Incident records are appended to
-``monitoring/incidents/incident-log.jsonl``.
+Incident records are appended to the tamper-evident hash-chained log
+``monitoring/incidents/incident-log.jsonl`` (see monitoring/audit.py).
 
 Exit codes:
     0 - nothing required a response (clean / warning-only / out-of-scope
@@ -66,6 +66,7 @@ from detector import (  # noqa: E402
     _fingerprint,
     _parse_event_time,
 )
+from audit import append_chained  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Response policy — deterministic, no AI.
@@ -242,10 +243,16 @@ def record_step(incident: dict, step: str, status: str, detail: str = "") -> Non
         {"step": step, "status": status, "detail": detail, "time": utc_now()})
 
 
-def write_incident(incident: dict, log_path: Path = DEFAULT_INCIDENT_LOG) -> None:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(log_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(incident, separators=(",", ":")) + "\n")
+def write_incident(incident: dict, log_path: Path = DEFAULT_INCIDENT_LOG) -> dict:
+    """Append the incident to the tamper-evident hash-chained log.
+
+    The incident dict gains prev_hash/record_hash in place and the
+    chained record is returned, so in-memory consumers (investigation
+    centre, dashboard) reference the exact audited record.
+    """
+    chained = append_chained(incident, log_path)
+    incident.update(chained)
+    return incident
 
 
 # ---------------------------------------------------------------------------
