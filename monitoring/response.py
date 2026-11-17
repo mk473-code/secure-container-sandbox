@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -112,8 +113,17 @@ def utc_now() -> str:
 
 
 def kubectl(args: list[str], timeout: int = 60) -> tuple[int, str]:
-    """Run a kubectl command; returns (returncode, output)."""
-    cmd = ["kubectl", *args]
+    """Run a kubectl command; returns (returncode, output).
+
+    Honors SCS_KUBECTL_CONTEXT: when set, every call is pinned to that
+    kube context so a response can never land on whatever cluster the
+    user's default context happens to point at.
+    """
+    cmd = ["kubectl"]
+    ctx = os.environ.get("SCS_KUBECTL_CONTEXT")
+    if ctx:
+        cmd += ["--context", ctx]
+    cmd += args
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               timeout=timeout)
@@ -531,3 +541,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
