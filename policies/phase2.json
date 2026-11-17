@@ -3,8 +3,25 @@
   "max_event_age_seconds": 120,
   "future_skew_seconds": 10,
   "kube_context": null,
-  "workloads": [{"namespace": "secure-container-sandbox", "deployment": "secure-container-sandbox", "container": "sandbox-app"}],
-  "blocked_vulnerabilities": ["HIGH", "CRITICAL"],
+  "workloads": [
+    {
+      "namespace": "secure-container-sandbox",
+      "deployment": "secure-container-sandbox",
+      "container": "sandbox-app"
+    }
+  ],
+  "blocked_vulnerabilities": [
+    "HIGH",
+    "CRITICAL"
+  ],
   "require_digest_for_enforcement": true,
-  "notes": "Set the exact existing Kind context before enabling live enforcement. No cluster is created by Phase 2."
+  "notes": "Set the exact existing Kind context before enabling live enforcement. No cluster is created by Phase 2.",
+  "notifications": {
+    "enabled": false,
+    "rules": [
+      "critical_detection",
+      "response_failed",
+      "recovery_complete"
+    ]
+  }
 }
