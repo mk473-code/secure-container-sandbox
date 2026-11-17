@@ -73,7 +73,7 @@ def run_trivy_scan(image, severity=None, docker_socket=None, cache_dir=None):
         image,
     ]
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     return result.returncode, result.stdout, result.stderr
 
 
@@ -250,5 +250,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-
 
