@@ -81,6 +81,28 @@ def _freshness(alerts: list[dict]) -> dict:
     }
 
 
+def _freshness_by_origin(alerts: list[dict]) -> dict:
+    """Split the freshness reading by provenance.
+
+    Test-generated alerts (attack lab) are real records of a real code
+    path, but they are NOT a live Falco feed. Only untagged alerts -
+    written from actual Falco output - can mark the feed live.
+    """
+    real = [a for a in alerts if not a.get("origin")]
+    synthetic = [a for a in alerts if a.get("origin")]
+    status = _freshness(real)
+    syn = _freshness(synthetic)
+    status["synthetic_alerts"] = len(synthetic)
+    status["synthetic_fresh"] = syn["fresh_alerts"]
+    status["real_alerts"] = len(real)
+    if not real and synthetic:
+        status["alert_feed"] = "test_data_only"
+        status["detail"] = (
+            "only test-generated (attack lab) alerts are present; no live "
+            "Falco feed is connected")
+    return status
+
+
 @phase2_bp.get("/audit")
 def audit_status():
     result = audit.verify_chain(INCIDENT_LOG)
@@ -127,7 +149,7 @@ def supply_chain():
 def live_status():
     alerts = investigation.load_jsonl(ALERT_LOG)
     incidents = investigation.load_jsonl(INCIDENT_LOG)
-    status = _freshness(alerts)
+    status = _freshness_by_origin(alerts)
     status["incident_count"] = len(incidents)
     chain = audit.verify_chain(INCIDENT_LOG)
     status["audit_chain_ok"] = chain["ok"]
