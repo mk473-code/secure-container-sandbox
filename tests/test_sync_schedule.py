@@ -6,7 +6,6 @@ Tests use a stub SYNC_BIN so no real AWS interaction is possible.
 """
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,16 +17,71 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 REPO = Path(__file__).resolve().parents[1]
 SCHED = REPO / "scripts" / "sync-schedule.sh"
 
-HAVE_BASH = shutil.which("bash")
+
+def _path_candidates(name):
+    """Every PATH entry matching name (PATHEXT-aware on Windows)."""
+    exts = [""]
+    if os.name == "nt":
+        exts += os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if not d:
+            continue
+        for ext in exts:
+            p = os.path.join(d, name + ext)
+            if os.path.isfile(p):
+                yield p
+
+
+def _bash_works(path):
+    try:
+        r = subprocess.run([path, "-c", "exit 0"],
+                           capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def find_bash():
+    """Locate a bash that can actually run the platform's scripts.
+
+    On Windows, PATH usually lists the WSL launcher
+    (C:\\Windows\\System32\\bash.exe) ahead of Git Bash. The launcher
+    either fails outright (WSL not installed) or drops into a WSL
+    filesystem where the Windows paths these tests pass do not exist.
+    Prefer a Git for Windows bash and skip the WSL launcher; on
+    Linux/macOS the plain PATH lookup is used.
+    """
+    candidates = []
+    if os.name == "nt":
+        for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            base = os.environ.get(var)
+            if base:
+                candidates.append(os.path.join(base, "Git", "bin", "bash.exe"))
+        candidates += [p for p in _path_candidates("bash")
+                       if "\\system32\\" not in p.lower().replace("/", "\\")]
+    else:
+        candidates += list(_path_candidates("bash"))
+    for cand in candidates:
+        if _bash_works(cand):
+            return cand
+    return None
+
+
+def _posix(p):
+    """Path -> forward-slash form; backslashes break bash argument parsing."""
+    return str(p).replace("\\", "/")
+
+
+BASH = find_bash()
 
 
 def run_sched(root, *args, sync_bin=None):
     env = os.environ.copy()
-    env["STATE_ROOT"] = str(root)
+    env["STATE_ROOT"] = _posix(root)
     if sync_bin:
-        env["SYNC_BIN"] = str(sync_bin)
+        env["SYNC_BIN"] = _posix(sync_bin)
     return subprocess.run(
-        ["bash", str(SCHED), *args],
+        [BASH, _posix(SCHED), *[_posix(a) for a in args]],
         capture_output=True, text=True, env=env, timeout=30,
     )
 
@@ -54,7 +108,7 @@ def write_stub_sync(root, exit_code=0):
     return stub
 
 
-@unittest.skipUnless(HAVE_BASH, "needs bash")
+@unittest.skipUnless(BASH is not None, "needs a working bash")
 class SyncScheduleGateTestCase(unittest.TestCase):
     def test_missing_config_refuses_without_aws_calls(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -80,7 +134,7 @@ class SyncScheduleGateTestCase(unittest.TestCase):
             self.assertIn("sync script missing", r.stderr)
 
 
-@unittest.skipUnless(HAVE_BASH, "needs bash")
+@unittest.skipUnless(BASH is not None, "needs a working bash")
 class SyncScheduleRunTestCase(unittest.TestCase):
     def test_once_invokes_sync_script(self):
         with tempfile.TemporaryDirectory() as tmp:
