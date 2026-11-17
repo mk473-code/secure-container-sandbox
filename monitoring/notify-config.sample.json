@@ -1,0 +1,5 @@
+{
+  "enabled": false,
+  "webhook_url": "",
+  "_comment": "Copy to monitoring/notify-config.json (git-ignored), set enabled=true and an https webhook URL YOU control. Nothing is sent while disabled; the repo ships no destination."
+}
