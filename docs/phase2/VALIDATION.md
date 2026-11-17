@@ -52,3 +52,12 @@ corrupt/oversized evidence, audit rejection, read-only claim inspection and expl
 claim windows, oversized input, result disagreement, API authorization/503/window
 labels and injected incident/final-audit persistence failures. Existing legacy live
 response tests now assert retirement, not the removed unsafe live behavior.
+
+## Scanner contract and multi-source intelligence follow-up
+
+240 applicable tests pass. Fifteen new tests exercise supported Trivy report
+validation, malformed/empty/unknown-schema rejection, explicit unassessed targets,
+source identity on failures, repeated-scan deduplication, failed/unavailable latest
+scan handling and retained scan/posture integration through the authenticated API.
+These use scanner-output fixtures, not actual Trivy/SBOM execution. Actual browser
+smoke still passes on empty evidence and the read-only consistency path.
