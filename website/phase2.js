@@ -46,6 +46,14 @@
             status.textContent = "Local outbox only. No recipient configured and no external delivery attempted.";
         }).catch(function (e) { status.textContent = e.message; });
     };
+    var metrics = el("button", "Inspect retained trends and metrics");
+    metrics.onclick = function () {
+        if (!token) { status.textContent = "Connect before inspecting retained metrics."; return; }
+        api("/analytics").then(function (value) {
+            detail.textContent = JSON.stringify(value, null, 2);
+            status.textContent = "Retained evidence metrics. Missing measurements remain unknown; no live accuracy claim.";
+        }).catch(function (e) { status.textContent = e.message; });
+    };
     var summary = el("div", null); summary.className = "p2-summary";
     el("h3", "Runtime detections");
     var events = el("div", null); events.className = "p2-records";
