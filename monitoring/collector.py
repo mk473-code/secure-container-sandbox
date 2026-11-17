@@ -54,6 +54,7 @@ if str(_MONITORING) not in sys.path:
 
 import detector  # noqa: E402
 import response  # noqa: E402
+from monitoring import notifier  # noqa: E402
 
 DEFAULT_SOURCE_CMD = ("kubectl logs -n monitoring "
                       "-l app.kubernetes.io/name=falco -f --since=1s")
@@ -140,7 +141,8 @@ def collect(stream, alert_log=detector.DEFAULT_ALERT_LOG,
     seen = detector._load_recent_fingerprints(alert_log)
     stats = {"events": 0, "ignored_events": 0, "parse_errors": 0,
              "replayed_events": 0, "alerts": 0, "stale_alerts": 0,
-             "duplicate_alerts": 0, "responses": 0, "incidents": 0}
+             "duplicate_alerts": 0, "responses": 0, "incidents": 0,
+             "notifications": 0}
     watermark = load_watermark(watermark_path) if watermark_path else None
     watermark_dt = (detector._parse_event_time(watermark)
                     if watermark else None)
@@ -193,6 +195,9 @@ def collect(stream, alert_log=detector.DEFAULT_ALERT_LOG,
                     config=config)
                 stats["responses"] += 1
                 stats["incidents"] += 1
+                delivered = notifier.notify(incident)
+                if delivered["delivered"]:
+                    stats["notifications"] += 1
                 if on_incident is not None:
                     on_incident(incident)
         # Watermark advances only after this event's full processing
@@ -239,7 +244,7 @@ def follow(stream_factory, *, max_reconnects=0,
     combined = {"events": 0, "ignored_events": 0, "parse_errors": 0,
                 "replayed_events": 0, "alerts": 0, "stale_alerts": 0,
                 "duplicate_alerts": 0, "responses": 0, "incidents": 0,
-                "reconnects": 0}
+                "notifications": 0, "reconnects": 0}
     heartbeat_path = collect_kwargs.get("heartbeat_path")
     collect_kwargs = dict(collect_kwargs, end_heartbeat=False)
     backoff = backoff_initial
@@ -255,7 +260,7 @@ def follow(stream_factory, *, max_reconnects=0,
             stats = None
         if stats is not None:
             for key, value in stats.items():
-                combined[key] += value
+                combined[key] = combined.get(key, 0) + value
             if stats["events"] > 0:
                 backoff = backoff_initial
         if should_stop is not None and should_stop():
