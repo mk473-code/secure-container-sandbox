@@ -118,7 +118,9 @@ def incident(event_id):
         return jsonify(error='not_found'), 404
     related = [r for r in records('events.jsonl') if r.get('event_id') == event_id]
     notes = [r for r in records('notes.jsonl') if r.get('event_id') == event_id]
-    return jsonify(incidents=rows, evidence=related, notes=notes)
+    from phase2.investigation import timeline
+    return jsonify(incidents=rows, evidence=related, notes=notes,
+                   investigation=timeline(event_id, related, rows, notes, records('audit.jsonl')))
 
 
 @bp.post('/incidents/<event_id>/notes')
@@ -222,3 +224,9 @@ def reconciliation():
 def notifications():
     from phase2.notifications import inspect
     return jsonify(inspect(data_root()))
+
+
+@bp.get('/analytics')
+def historical_analytics():
+    from phase2.investigation import analytics
+    return jsonify(analytics(records('events.jsonl'), records('incidents.jsonl')))
