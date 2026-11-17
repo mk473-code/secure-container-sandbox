@@ -175,30 +175,13 @@ class TestWorkloadScoping(unittest.TestCase):
 
 
 class TestCriticalResponse(unittest.TestCase):
-    def test_critical_response_runs_all_steps(self):
+    def test_legacy_critical_response_is_blocked(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, incident, log_path, mk = run_response(SANDBOX_ALERT, tmp)
-            self.assertEqual(code, 1)
-            self.assertEqual(incident["result"], "response_complete")
-            self.assertEqual(incident["replacement_status"], "ready")
-            self.assertEqual(incident["verification"],
-                             "all Module 3 security controls intact")
-            steps = [s["step"] for s in incident["steps"]]
-            self.assertEqual(
-                steps, ["isolate", "replace", "rollout", "health_check",
-                        "security_controls"])
-            # Scale commands must target exactly our deployment.
-            scale0 = mk.call_args_list[0].args[0]
-            self.assertIn("deployment/secure-container-sandbox", scale0)
-            self.assertIn("--replicas=0", scale0)
-            scale1 = mk.call_args_list[1].args[0]
-            self.assertIn("deployment/secure-container-sandbox", scale1)
-            self.assertIn("--replicas=1", scale1)
-            # Incident written to the audit log.
-            lines = log_path.read_text().strip().splitlines()
-            self.assertEqual(len(lines), 1)
-            self.assertEqual(json.loads(lines[0])["result"],
-                             "response_complete")
+            self.assertEqual(code, 4)
+            self.assertEqual(incident['result'], 'legacy_enforcement_disabled')
+            mk.assert_not_called()
+            self.assertEqual(json.loads(log_path.read_text())['result'], 'legacy_enforcement_disabled')
 
 
 class TestWarningBehavior(unittest.TestCase):
@@ -250,62 +233,26 @@ class TestDryRun(unittest.TestCase):
 
 
 class TestReplacementVerification(unittest.TestCase):
-    def test_health_check_failure_fails_response(self):
-        def kubectl_ok(args, timeout=60):
-            return 0, "ok"
+    def test_no_environment_override_restores_legacy_effects(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {'SCS_ENABLE_ENFORCEMENT': '1'}):
+            code, incident, _, mk = run_response(SANDBOX_ALERT, tmp)
+        self.assertEqual(code, 4)
+        self.assertEqual(incident['result'], 'legacy_enforcement_disabled')
+        mk.assert_not_called()
 
-        with tempfile.TemporaryDirectory() as tmp:
-            log_path = Path(tmp) / "inc.jsonl"
-            with mock.patch.object(response, "kubectl",
-                                   side_effect=kubectl_ok), \
-                    mock.patch.object(response.subprocess, "run") as mrun:
-                mrun.return_value = mock.Mock(returncode=1, stdout="",
-                                              stderr="connection refused")
-                code, incident = execute_response(SANDBOX_ALERT, False,
-                                                  log_path)
-            self.assertEqual(code, 4)
-            self.assertEqual(incident["result"], "response_failed")
-            details = {s["step"]: s["status"] for s in incident["steps"]}
-            self.assertEqual(details["health_check"], "failed")
+    def test_low_level_legacy_kubectl_is_retired(self):
+        with mock.patch.object(response.subprocess, 'run') as run:
+            code, detail = response.kubectl(['scale', 'deployment/x', '--replicas=0'])
+        self.assertEqual(code, 4)
+        self.assertIn('retired', detail)
+        run.assert_not_called()
 
-    def test_security_control_regression_fails_response(self):
-        def kubectl_then(args, timeout=60):
-            if "jsonpath=" in " ".join(args):
-                # Simulate a security control that regressed.
-                return 0, "false"
-            return 0, "ok"
-
-        with tempfile.TemporaryDirectory() as tmp:
-            log_path = Path(tmp) / "inc.jsonl"
-            with mock.patch.object(response, "kubectl",
-                                   side_effect=kubectl_then), \
-                    mock.patch.object(response.subprocess, "run") as mrun:
-                # Health check succeeds (mocked); the simulated regression
-                # comes from the security jsonpath returning "false".
-                mrun.return_value = mock.Mock(returncode=0,
-                                              stdout='{"status":"healthy"}',
-                                              stderr="")
-                code, incident = execute_response(SANDBOX_ALERT, False,
-                                                  log_path)
-            self.assertEqual(code, 4)
-            self.assertEqual(incident["result"], "response_failed")
-            details = {s["step"]: s["status"] for s in incident["steps"]}
-            self.assertEqual(details["security_controls"], "failed")
-
-    def test_isolation_failure_aborts_before_replacement(self):
-        def kubectl_fail_first(args, timeout=60):
-            return 1, "error scaling"
-
-        with tempfile.TemporaryDirectory() as tmp:
-            log_path = Path(tmp) / "inc.jsonl"
-            with mock.patch.object(response, "kubectl",
-                                   side_effect=kubectl_fail_first):
-                code, incident = execute_response(SANDBOX_ALERT, False,
-                                                  log_path)
-            self.assertEqual(code, 4)
-            self.assertEqual(incident["result"], "response_failed")
-            steps = [s["step"] for s in incident["steps"]]
-            self.assertEqual(steps, ["isolate", "abort"])
+    def test_legacy_demo_stops_before_any_command(self):
+        import subprocess
+        result = subprocess.run(['bash', 'scripts/demo-automated-response.sh', '--dry-run'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 4)
+        self.assertIn('no commands executed', result.stderr)
 
 
 class TestAlertReading(unittest.TestCase):
@@ -318,5 +265,4 @@ class TestAlertReading(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
 
