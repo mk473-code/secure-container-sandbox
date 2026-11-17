@@ -87,5 +87,40 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(seen[0]["event_rule"], "Sandbox Shell Spawned")
 
 
+class SourceErrorSurfacingTest(unittest.TestCase):
+    """A source that exits nonzero must surface its stderr, not look like
+    a silent stream end (the reconnect-loop footgun)."""
+
+    def test_dead_source_surfaces_stderr(self):
+        cmd = (sys.executable + ' -c "import sys; '
+               "sys.stderr.write('boom' + chr(10)); sys.exit(3)" + '"')
+        stream, _proc = collector._popen_stream(cmd)
+        with self.assertRaises(RuntimeError) as cm:
+            list(stream)
+        self.assertIn("boom", str(cm.exception))
+        self.assertIn("code 3", str(cm.exception))
+
+    def test_clean_source_streams_lines_without_error(self):
+        cmd = sys.executable + ' -c "print(1); print(2)"'
+        stream, _proc = collector._popen_stream(cmd)
+        self.assertEqual([line.strip() for line in stream], ["1", "2"])
+
+    def test_follow_reports_source_stderr_via_on_reconnect(self):
+        cmd = (sys.executable + ' -c "import sys; '
+               "sys.stderr.write('boom' + chr(10)); sys.exit(3)" + '"')
+        messages = []
+        collector.follow(lambda: collector._popen_stream(cmd)[0],
+                         max_reconnects=1, sleep=lambda _s: None,
+                         on_reconnect=messages.append)
+        self.assertTrue(any("boom" in m for m in messages))
+
+    def test_stop_during_killed_source_is_quiet(self):
+        cmd = (sys.executable + ' -c "import sys; '
+               "sys.stderr.write('boom' + chr(10)); sys.exit(3)" + '"')
+        stream, _proc = collector._popen_stream(cmd, lambda: True)
+        self.assertEqual(list(stream), [])
+
+
 if __name__ == "__main__":
     unittest.main()
+
