@@ -4,11 +4,17 @@ Commands only. Run them in order, one at a time. Everything in Step 1 is
 read-only. Steps 2-5 change the cluster; a short warning marks each one.
 Windows: use Git Bash or WSL for the bash pipelines.
 
-## Step 1 - Read-only preflight (changes nothing)
+## Step 1 - Isolated clone + read-only preflight
+
+WARNING: do NOT run this phase inside `C:/Final Year Project`. That tree
+holds your uncommitted work and `C:/secure-container-phase2-archive`;
+checking out over it risks both. Clone into a NEW directory instead -
+`git clone` fails safely if the target already exists and is non-empty,
+so the existing tree cannot be overwritten by this step.
 
 ```bash
-git status
-git fetch origin
+git clone https://github.com/mk473-code/secure-container-sandbox.git "C:/Final Year Project - Phase2"
+cd "C:/Final Year Project - Phase2"
 git checkout phase2/stage-30-final-docs
 git log --oneline -3
 python --version
@@ -17,6 +23,8 @@ kubectl get pods -n secure-container-sandbox
 kubectl get pods -n monitoring
 python -m pytest tests/ -v --deselect tests/test_security_gate.py::SecurityGateIntegrationTestCase
 ```
+
+The clone may ask for your GitHub credentials once (the repo is private).
 
 Expected: context is `kind-scs`; sandbox + falco pods Running; the suite
 passes (399 tests with that one deselection - the deselected class of 6
