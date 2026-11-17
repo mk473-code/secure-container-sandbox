@@ -38,6 +38,14 @@
             status.textContent = "Read-only consistency report. Processing may still be active; no retries or claim resets were performed.";
         }).catch(function (e) { status.textContent = e.message; });
     };
+    var localPlans = el("button", "Inspect local notification plans");
+    localPlans.onclick = function () {
+        if (!token) { status.textContent = "Connect before inspecting local plans."; return; }
+        api("/notifications").then(function (value) {
+            detail.textContent = JSON.stringify(value, null, 2);
+            status.textContent = "Local outbox only. No recipient configured and no external delivery attempted.";
+        }).catch(function (e) { status.textContent = e.message; });
+    };
     var summary = el("div", null); summary.className = "p2-summary";
     el("h3", "Runtime detections");
     var events = el("div", null); events.className = "p2-records";
