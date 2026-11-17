@@ -29,6 +29,15 @@
     });
     var refresh = el("button", "Refresh", controls);
     var exports = el("div", null); exports.className = "p2-controls";
+    el("p", "Views and exports use the latest 1000 retained records per log; lists show fewer. Original logs remain local. Not a full backup.");
+    var reconcile = el("button", "Inspect processing consistency");
+    reconcile.onclick = function () {
+        if (!token) { status.textContent = "Connect before inspecting retained processing state."; return; }
+        api("/reconciliation").then(function (value) {
+            detail.textContent = JSON.stringify(value, null, 2);
+            status.textContent = "Read-only consistency report. Processing may still be active; no retries or claim resets were performed.";
+        }).catch(function (e) { status.textContent = e.message; });
+    };
     var summary = el("div", null); summary.className = "p2-summary";
     el("h3", "Runtime detections");
     var events = el("div", null); events.className = "p2-records";
