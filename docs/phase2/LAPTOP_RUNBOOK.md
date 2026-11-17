@@ -9,7 +9,7 @@ Windows: use Git Bash or WSL for the bash pipelines.
 ```bash
 git status
 git fetch origin
-git checkout phase2/stage-22-docs
+git checkout phase2/stage-30-final-docs
 git log --oneline -3
 python --version
 kubectl config current-context
@@ -19,8 +19,8 @@ python -m pytest tests/ -v --deselect tests/test_security_gate.py::SecurityGateI
 ```
 
 Expected: context is `kind-scs`; sandbox + falco pods Running; the suite
-passes (321 tests with that one deselection - the deselected class needs
-local Docker/Trivy images; run it too if those images exist locally).
+passes (399 tests with that one deselection - the deselected class of 6
+needs local Docker/Trivy images; run it too if those images exist locally).
 
 ```bash
 python monitoring/attack_lab.py --report monitoring/reports/attack-lab-report.json
@@ -112,8 +112,11 @@ Open http://localhost:5000/dashboard (or the URL the app prints) and
 press Refresh. Expected in the Runtime Security section: Live feed =
 live (only while the collector is consuming the Falco stream), incident
 count >= 3, audit chain intact, investigation cases list the exec events
-with MITRE techniques, analytics card shows counts by severity/rule, and
-the threat-intel card shows "not run" until you supply indicators. AI
+with MITRE techniques and a Lifecycle column, the case filter narrows by
+text and severity, the Recent risk events panel shows the top composite
+scores with provenance badges (falco = real, attack-lab = synthetic and
+down-scaled), analytics card shows counts by severity/rule, and the
+threat-intel card shows "not run" until you supply indicators. AI
 analysis card shows records after running:
 
 ```bash
@@ -121,6 +124,17 @@ python -m ai.analysis
 ```
 
 ## Optional features (all OFF until you configure them)
+
+- Central policy: `config/policy.json` ships with defaults that match
+  current behavior. Edit it (e.g. gate severities), validate with
+  `python -m config.policy --check`, and the gate picks it up on the next
+  run. `$SCS_POLICY_FILE` points at an alternate file.
+- Provenance attestation: after building an image/artifact,
+  `python -m supply_chain.attestation generate <artifact> --ref <commit>`,
+  then verify with
+  `SCS_ATTESTATION_KEY=<your key> python -m supply_chain.attestation verify security/reports/attestation.json --artifact <artifact>`.
+  Without your key the attestation is "unsigned" - that is honest, not an
+  error. The key is yours; never commit it.
 
 - Notifications: copy `monitoring/notify-config.sample.json` to
   `monitoring/notify-config.json`, set `enabled: true` and your
@@ -147,3 +161,4 @@ python -m ai.analysis
   detection still records the event observationally.
 - Restore state: `bash scripts/restore-state.sh backups/<archive>.tar.gz --dry-run`
   to preview, then with `--force` if you accept overwriting live state.
+
