@@ -274,6 +274,18 @@ not zero. Dry runs/observations do not inflate response success. False-positive
 and false-negative rates remain unknown without labeled evaluation populations.
 All results cover the retained API record window, not complete lifetime history.
 
+## Retained supply-chain/posture drill-down
+
+The console lists the latest 20 retained scanner/posture reports with recorded
+source, target, mode and timestamp when present. Unknown provenance remains
+unknown; fetched-at is the API read time, not scan/collection time. Counts cover
+sanitized vulnerabilities/secret categories, SBOM components and static violations.
+"Inspect report" renders bounded plain text, never executes HTML or runs a scan.
+The original local report remains the source when the display is truncated.
+An old PASS or static zero findings is not proof of current image/cluster safety.
+Reads disclose their retained window and explicitly do not trigger scanner or
+Kubernetes commands. No fresh scan, CNI enforcement or signature check is implied.
+
 ## API summary
 
 JSON, CSV and bounded text-only PDF evidence exports are implemented. PDF output
