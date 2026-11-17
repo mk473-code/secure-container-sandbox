@@ -280,6 +280,16 @@ def analysis():
     }), 200
 
 
+@phase2_bp.get("/analytics")
+def analytics_summary():
+    from monitoring import analytics
+    from monitoring.threat_intel import load_alerts
+    summary = analytics.compute_summary(load_alerts(ALERT_LOG),
+                                        load_alerts(INCIDENT_LOG))
+    summary["source"] = "computed from the recorded alert/incident logs"
+    return jsonify(summary), 200
+
+
 @phase2_bp.get("/threat-intel")
 def threat_intel_status():
     if not THREAT_INTEL_MATCHES.exists():

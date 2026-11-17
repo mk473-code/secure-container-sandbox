@@ -852,6 +852,19 @@ function renderPhase2() {
         html += phase2Card("Kubernetes posture", "unavailable", "no manifests provided");
     }
 
+    var an = d.analytics;
+    if (an && !an.error) {
+        var res = Object.keys(an.response_results || {}).map(function (k) {
+            return k + ": " + an.response_results[k];
+        }).join(", ");
+        html += phase2Card("Analytics",
+            (an.alerts_total || 0) + " alert(s), " + (an.incidents_total || 0) + " incident(s)",
+            (an.alerts_24h || 0) + " alert(s) in 24h; " + (res || "no responses yet") +
+            (an.median_detection_to_incident_seconds != null
+                ? "; median detection-to-incident " + an.median_detection_to_incident_seconds + "s"
+                : ""));
+    }
+
     var ti = d.threatintel;
     if (ti && !ti.error && ti.available) {
         var origins = Object.keys(ti.by_alert_origin || {}).map(function (k) {
@@ -916,11 +929,12 @@ function refreshPhase2() {
         fetchEndpoint("/api/phase2/supply-chain", "supply"),
         fetchEndpoint("/api/phase2/investigation", "investigation"),
         fetchEndpoint("/api/phase2/analysis", "analysis"),
-        fetchEndpoint("/api/phase2/threat-intel", "threatintel")
+        fetchEndpoint("/api/phase2/threat-intel", "threatintel"),
+        fetchEndpoint("/api/phase2/analytics", "analytics")
     ];
     /* fetchEndpoint writes into shared `data`; mirror keys onto window.phase2 */
     return Promise.all(jobs).then(function () {
-        ["live", "audit", "posture", "supply", "investigation", "analysis", "threatintel"].forEach(function (k) {
+        ["live", "audit", "posture", "supply", "investigation", "analysis", "threatintel", "analytics"].forEach(function (k) {
             d[k] = data[k];
         });
         renderPhase2();
@@ -933,4 +947,4 @@ if (typeof window !== "undefined" && window.addEventListener) {
         var el = document.getElementById(id);
         if (el) { el.addEventListener("click", refreshPhase2); }
     });
-            }
+    }
