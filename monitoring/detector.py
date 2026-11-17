@@ -184,7 +184,8 @@ def parse_falco_event(line):
     return event if isinstance(event, dict) else None
 
 
-def classify_event(event, ttl_seconds=DEFAULT_STALE_TTL_SECONDS):
+def classify_event(event, ttl_seconds=DEFAULT_STALE_TTL_SECONDS,
+                   config=None):
     """Normalize a Falco event into an alert, or return None to ignore it.
 
     Non-sandbox rules are ignored. Stale events are still returned, marked
@@ -210,11 +211,18 @@ def classify_event(event, ttl_seconds=DEFAULT_STALE_TTL_SECONDS):
         "technique": "T0000 - Unknown",
         "description": "No MITRE ATT&CK mapping available.",
     })
+    severity = SANDBOX_RULES[rule]
+    if config is not None:
+        # Multi-workload config: per-namespace severity overrides win.
+        from monitoring import workload_config
+        spec = workload_config.policy_for(config, namespace or "")
+        if spec:
+            severity = spec["severity_overrides"].get(rule, severity)
     alert = {
         "time": event_time,
         "rule": rule,
         # Project classification governs; Falco priority is kept for context.
-        "severity": SANDBOX_RULES[rule],
+        "severity": severity,
         "falco_priority": falco_priority,
         "output": output,
         "container": container,
