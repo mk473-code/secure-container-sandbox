@@ -80,3 +80,12 @@ worker-retained correlation evidence. Two enforcement regressions require a full
 current container ID and reject a restarted-container mismatch. All cluster data
 is fixture evidence. Actual Falco field availability and Windows/Kind compatibility
 remain unverified; no new setup or live read was performed here.
+
+## Disabled local notification outbox follow-up
+
+282 applicable tests pass. Thirteen new tests cover disabled/no-write defaults,
+pending-not-delivered states, safe summaries, dry-run labels, rule/policy bounds,
+durable dedup/concurrency, interrupted writes, read-only inspection and worker
+failure separation; authenticated API inspection is included. Actual browser smoke
+clicks both read-only consistency and local-plan controls. No email/webhook or
+external transport exists or ran. Queue tests are not delivery evidence.
