@@ -89,3 +89,11 @@ durable dedup/concurrency, interrupted writes, read-only inspection and worker
 failure separation; authenticated API inspection is included. Actual browser smoke
 clicks both read-only consistency and local-plan controls. No email/webhook or
 external transport exists or ran. Queue tests are not delivery evidence.
+
+## Retained investigation/metrics follow-up
+
+295 applicable tests pass. Thirteen new tests cover UTC trends, empty unknown
+metrics, exclusion of dry-runs, duration/clock validity, UID-only groups, exact-ID
+timelines and lifecycle ordering, with authenticated API checks. Browser smoke
+clicks retained metrics and verifies null empty success fraction. No new live
+latency, accuracy, collector or cluster measurement is claimed.
