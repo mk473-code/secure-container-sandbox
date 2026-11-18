@@ -159,7 +159,9 @@ def restore(journal_path):
             before = pod_status()
         except Exception:
             # Broken instrumentation/readiness must never block the restore write.
-            before = journal["before_apply"]
+            before = copy.deepcopy(journal["before_apply"])
+            for state in before.values():
+                state["applied_generation"] = state.get("applied_generation", 0) + 1
         journal["restore_before"] = before
         save_journal(journal_path, journal)
         replace_config(current, original)
@@ -171,7 +173,7 @@ def restore(journal_path):
     print("RESTORED: exact original falco.yaml read back and Falco reload readiness verified.", flush=True)
 
 
-def run(backup, seconds=120):
+def run(backup, seconds=120, exec_test=False):
     if not 10 <= seconds <= 180:
         raise ValueError("observation must be 10..180 seconds")
     original, digest = load_backup(backup)
@@ -193,8 +195,10 @@ def run(backup, seconds=120):
     try:
         replace_config(original, changed)
         wait_reload(before)
-        print("METRICS ACTIVE: run the harmless test in terminal2 now. Rules/priority unchanged.", flush=True)
+        print("METRICS ACTIVE. Rules/priority unchanged.", flush=True)
         deadline = time.monotonic() + seconds
+        event_sent = False
+        snapshot_count = 0
         while time.monotonic() < deadline:
             pods = json.loads(query("get", "pods", "-n", NAMESPACE,
                              "-l", "app.kubernetes.io/name=falco", "-o", "json"))
@@ -210,6 +214,15 @@ def run(backup, seconds=120):
                                  ("n_evts", "n_drops", "rule", "num_evts", "events_total"))]
                 print("\n".join(lines[:60]) or "No matching counter names; metrics response retained locally.", flush=True)
                 journal_path.with_name("latest-metrics.txt").write_text(raw, encoding="utf-8")
+                with journal_path.with_name("metrics-snapshots.jsonl").open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"time": time.time(), "pod": name, "metrics": raw}) + "\n")
+            snapshot_count += 1
+            if exec_test and not event_sent and snapshot_count >= 1:
+                print("CONTROLLED REAL TEST: executing sh -c id in the sandbox workload.", flush=True)
+                result = query("exec", "-n", "secure-container-sandbox",
+                               "deploy/secure-container-sandbox", "--", "sh", "-c", "id")
+                print("TEST EXEC OUTPUT: " + result.strip(), flush=True)
+                event_sent = True
             time.sleep(10)
     finally:
         try:
@@ -226,6 +239,9 @@ def main(argv=None):
     parser.add_argument("mode", choices=("check", "run", "restore"))
     parser.add_argument("--backup", required=True, type=Path)
     parser.add_argument("--seconds", type=int, default=120)
+    parser.add_argument("--exec-test", action="store_true",
+                        help="After the first metrics snapshot, execute the authorized "
+                             "harmless sh -c id test in the sandbox workload.")
     args = parser.parse_args(argv)
     try:
         if args.mode == "check":
@@ -235,7 +251,7 @@ def main(argv=None):
         elif args.mode == "restore":
             restore(args.backup.with_name("metrics-diagnostic-journal.json"))
         else:
-            run(args.backup, args.seconds)
+            run(args.backup, args.seconds, args.exec_test)
     except (Exception, KeyboardInterrupt) as exc:
         print("Diagnostic stopped: " + str(exc), file=sys.stderr)
         return 1
