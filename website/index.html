@@ -409,6 +409,170 @@
         </div>
     </section>
 
+    <!-- ============ THREAT INTELLIGENCE ============ -->
+    <section id="threat-intel" class="hero">
+        <div class="hero-content">
+            <h2>Threat Intelligence</h2>
+            <p class="hero-sub">
+                Trusted threat indicators matched against detected events.
+                External feeds are optional; no intelligence is fabricated.
+            </p>
+            <div class="grid grid-2">
+                <div class="card">
+                    <h3>Indicator Matches</h3>
+                    <div id="ti-matches" class="data-placeholder">Loading…</div>
+                    <button class="btn btn-small" onclick="refreshEndpoint('/api/threat-intelligence/indicators', 'tiIndicators')">Refresh Indicators</button>
+                    <button class="btn btn-small" onclick="runTiMatch()">Match Indicators</button>
+                </div>
+                <div class="card">
+                    <h3>Sample Indicators</h3>
+                    <p class="ev-note">Replace <code>intelligence/indicators/trusted-indicators.jsonl</code> with real, trusted threat intelligence.</p>
+                    <button class="btn btn-ghost" onclick="seedTi()">Seed Sample Indicators</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ RISK SCORING ============ -->
+    <section id="risk-scoring" class="hero">
+        <div class="hero-content">
+            <h2>Security Risk Scoring</h2>
+            <p class="hero-sub">
+                Explainable risk scores per workload. Shows contributing
+                factors — not a guarantee of security.
+            </p>
+            <div class="grid grid-2">
+                <div class="card">
+                    <h3>Workload Risk Score</h3>
+                    <div id="risk-score" class="data-placeholder">Loading…</div>
+                </div>
+                <div class="card">
+                    <h3>Score Factors</h3>
+                    <p class="ev-note">Weights: Vuln 25%, Alerts 25%, Freq 15%, Importance 15%, Policy 10%, Response 10%.</p>
+                    <button class="btn btn-small" onclick="refreshEndpoint('/api/risk/score', 'riskScore')">Refresh Scores</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ SECURITY ANALYTICS ============ -->
+    <section id="analytics" class="hero">
+        <div class="hero-content">
+            <h2>Security Analytics</h2>
+            <p class="hero-sub">
+                Detection trends, incident trends, severity distribution,
+                and response success rates from actual backend data.
+            </p>
+            <div class="grid grid-3">
+                <div class="card">
+                    <h3>Detection Trends</h3>
+                    <div id="analytics-detections" class="data-placeholder">Loading…</div>
+                </div>
+                <div class="card">
+                    <h3>Severity Distribution</h3>
+                    <div id="analytics-severity" class="data-placeholder">Loading…</div>
+                </div>
+                <div class="card">
+                    <h3>Response Success</h3>
+                    <div id="analytics-response" class="data-placeholder">Loading…</div>
+                </div>
+            </div>
+            <button class="btn btn-small" onclick="refreshEndpoint('/api/analytics', 'analytics')">Refresh Analytics</button>
+        </div>
+    </section>
+
+    <!-- ============ INCIDENT INVESTIGATION ============ -->
+    <section id="investigation-center" class="hero">
+        <div class="hero-content">
+            <h2>Incident Investigation Centre</h2>
+            <p class="hero-sub">
+                Correlated timelines, evidence collection, classification,
+                and JSON/CSV export of incidents.
+            </p>
+            <div class="grid grid-2">
+                <div class="card">
+                    <h3>Incident Timeline</h3>
+                    <div id="investigation-timeline" class="data-placeholder">Loading…</div>
+                </div>
+                <div class="card">
+                    <h3>Export</h3>
+                    <button class="btn btn-small" onclick="exportIncidents('json')">Export JSON</button>
+                    <button class="btn btn-small" onclick="exportIncidents('csv')">Export CSV</button>
+                    <div id="export-status" class="data-placeholder"></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ NOTIFICATIONS ============ -->
+    <section id="notifications" class="hero">
+        <div class="hero-content">
+            <h2>Security Notifications</h2>
+            <p class="hero-sub">
+                Optional email and webhook notifications for critical
+                incidents, response failures, and recovery completions.
+            </p>
+            <div class="grid grid-2">
+                <div class="card">
+                    <h3>Channel Status</h3>
+                    <div id="notif-status" class="data-placeholder">Loading…</div>
+                </div>
+                <div class="card">
+                    <h3>Test Notification</h3>
+                    <button class="btn btn-small" onclick="testNotification()">Send Test</button>
+                    <div id="test-notif-status" class="data-placeholder"></div>
+                    <p class="ev-note">Configure SMTP_HOST, SMTP_TO, or NOTIFICATION_WEBHOOK_URL environment variables.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ DISASTER RECOVERY ============ -->
+    <section id="disaster-recovery" class="hero">
+        <div class="hero-content">
+            <h2>Disaster Recovery</h2>
+            <p class="hero-sub">
+                Configuration backups, integrity verification, and recovery
+                status for security configuration files.
+            </p>
+            <div class="grid grid-2">
+                <div class="card">
+                    <h3>Backup Status</h3>
+                    <div id="dr-status" class="data-placeholder">Loading…</div>
+                </div>
+                <div class="card">
+                    <h3>Actions</h3>
+                    <button class="btn btn-small" onclick="createBackup()">Create Backup</button>
+                    <button class="btn btn-small" onclick="refreshEndpoint('/api/recovery/list', 'drBackups')">List Backups</button>
+                    <div id="dr-action-status" class="data-placeholder"></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ IMAGE SIGNING ============ -->
+    <section id="image-signing" class="hero">
+        <div class="hero-content">
+            <h2>Image Signing &amp; Integrity</h2>
+            <p class="hero-sub">
+                Container image signing and verification using digest
+                baselines or cosign (when configured).
+            </p>
+            <div class="grid grid-2">
+                <div class="card">
+                    <h3>Image Signature</h3>
+                    <div id="image-signing-status" class="data-placeholder">Loading…</div>
+                </div>
+                <div class="card">
+                    <h3>Actions</h3>
+                    <button class="btn btn-small" onclick="signImage()">Sign Image</button>
+                    <button class="btn btn-small" onclick="verifyImage()">Verify Image</button>
+                    <div id="image-signing-action" class="data-placeholder"></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
 </main>
 
 <footer class="site-footer">

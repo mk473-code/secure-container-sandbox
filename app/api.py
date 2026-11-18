@@ -1194,6 +1194,55 @@ from supply_chain.image_integrity import check_image_security, save_report as sa
 from security.k8s_policy import validate_all, save_report as save_k8s_report, DEFAULT_OUTPUT as K8S_OUTPUT
 from audit.tamper_evident import get_audit_summary, verify_audit_chain, DEFAULT_AUDIT_LOG
 
+# ---------------------------------------------------------------------------
+# Phase 2 - Additional security module endpoints
+# ---------------------------------------------------------------------------
+from monitoring.threat_intelligence import (
+    load_indicators, match_indicators, create_sample_indicators,
+    DEFAULT_INDICATORS_FILE as TI_INDICATORS_FILE,
+)
+from monitoring.risk_scoring import score_workload, score_all_workloads
+from monitoring.security_analytics import full_analytics
+from monitoring.investigation import (
+    incident_timeline, correlate_events, classify_incident,
+    export_json, export_csv,
+)
+from monitoring.notifications import (
+    notification_status, notify_critical_incident,
+    notify_response_failure, notify_recovery_complete,
+    send_email, send_webhook,
+)
+from monitoring.disaster_recovery import (
+    create_backup, verify_backup, list_backups, recovery_status,
+)
+from supply_chain.image_signing import sign_image, verify_image
+
+
+def _read_jsonl_limited(path, limit=100):
+    """Read up to *limit* valid JSONL records from *path*."""
+    import json as _json
+    records = []
+    p = Path(path)
+    if not p.exists():
+        return records
+    try:
+        with open(p, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or not line.startswith("{"):
+                    continue
+                try:
+                    obj = _json.loads(line)
+                except _json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict):
+                    records.append(obj)
+                    if len(records) >= limit:
+                        break
+    except OSError:
+        pass
+    return records
+
 
 @api_bp.get("/api/sbom")
 def api_sbom():
@@ -1288,6 +1337,157 @@ def api_audit_verify():
     """Verify the tamper-evident audit chain integrity."""
     result = verify_audit_chain()
     return jsonify({"ok": True, "verification": result})
+
+
+@api_bp.get("/api/threat-intelligence/indicators")
+def api_ti_indicators():
+    indicators = load_indicators()
+    return jsonify({"ok": True, "indicators": indicators,
+                    "count": len(indicators),
+                    "file": str(TI_INDICATORS_FILE)})
+
+
+@api_bp.post("/api/threat-intelligence/match")
+def api_ti_match():
+    body = request.get_json(silent=True) or {}
+    limit = min(int(body.get("limit", 50)), 200)
+    alerts = _read_jsonl_limited(ALERT_LOG, limit)
+    incidents = _read_jsonl_limited(INCIDENT_LOG, limit)
+    events = alerts + incidents
+    matches = match_indicators(events)
+    return jsonify({"ok": True, "matches": matches,
+                    "count": len(matches),
+                    "events_scanned": len(events)})
+
+
+@api_bp.post("/api/threat-intelligence/seed")
+def api_ti_seed():
+    result = create_sample_indicators()
+    return jsonify({"ok": True, **result})
+
+
+@api_bp.get("/api/risk/score")
+def api_risk_score():
+    alerts = _read_jsonl_limited(ALERT_LOG, 100)
+    incidents = _read_jsonl_limited(INCIDENT_LOG, 100)
+    workloads = [{
+        "name": "secure-container-sandbox",
+        "is_critical": True,
+        "alerts": alerts,
+        "detection_count": len(alerts),
+        "incident_status": incidents[0].get("result", "none") if incidents else "none",
+        "vulnerabilities": [],
+        "policy_violations": [],
+    }]
+    scores = score_all_workloads(workloads)
+    return jsonify({"ok": True, "scores": scores})
+
+
+@api_bp.get("/api/analytics")
+def api_analytics():
+    return jsonify({"ok": True, **full_analytics()})
+
+
+@api_bp.get("/api/investigation/timeline")
+def api_investigation_timeline():
+    incident_id = request.args.get("incident_id")
+    return jsonify({"ok": True, **incident_timeline(incident_id)})
+
+
+@api_bp.get("/api/investigation/correlate")
+def api_investigation_correlate():
+    alert = {
+        "rule": request.args.get("rule", ""),
+        "namespace": request.args.get("namespace", ""),
+        "container": request.args.get("container", ""),
+        "fingerprint": request.args.get("fingerprint", ""),
+    }
+    return jsonify({"ok": True, **correlate_events(alert)})
+
+
+@api_bp.get("/api/investigation/classify")
+def api_investigation_classify():
+    incident = {
+        "event_rule": request.args.get("rule", ""),
+        "severity": request.args.get("severity", ""),
+        "result": request.args.get("result", ""),
+        "response_action": request.args.get("action", "none"),
+    }
+    return jsonify({"ok": True, "classification": classify_incident(incident)})
+
+
+@api_bp.get("/api/investigation/export")
+def api_investigation_export():
+    import tempfile
+    from pathlib import Path as _Path
+    fmt = request.args.get("format", "json")
+    incidents = _read_jsonl_limited(INCIDENT_LOG, 100)
+    tmp = _Path(tempfile.mkdtemp())
+    if fmt == "csv":
+        out = tmp / "incidents.csv"
+        export_csv(incidents, out)
+    else:
+        out = tmp / "incidents.json"
+        export_json(incidents, out)
+    return jsonify({"ok": True, "format": fmt, "count": len(incidents),
+                    "path": str(out)})
+
+
+@api_bp.get("/api/notifications/status")
+def api_notifications_status():
+    return jsonify({"ok": True, **notification_status()})
+
+
+@api_bp.post("/api/notifications/test")
+def api_notifications_test():
+    body = request.get_json(silent=True) or {}
+    event = {"type": "test",
+             "message": body.get("message", "Notification test from Secure Container Sandbox")}
+    results = [send_webhook(event)]
+    results.append(send_email("Secure Container Sandbox - Test Notification",
+                              body.get("message", "This is a test notification.")))
+    return jsonify({"ok": True, "results": results})
+
+
+@api_bp.get("/api/recovery/status")
+def api_recovery_status():
+    return jsonify({"ok": True, **recovery_status()})
+
+
+@api_bp.post("/api/recovery/backup")
+def api_recovery_backup():
+    result = create_backup()
+    return jsonify({"ok": True, **result})
+
+
+@api_bp.get("/api/recovery/verify")
+def api_recovery_verify():
+    backup_name = request.args.get("backup")
+    if not backup_name:
+        return _error("backup name is required", 400)
+    result = verify_backup(backup_name)
+    return jsonify({"ok": result.get("valid", False), **result})
+
+
+@api_bp.get("/api/recovery/list")
+def api_recovery_list():
+    return jsonify({"ok": True, "backups": list_backups()})
+
+
+@api_bp.get("/api/image-signing/sign")
+def api_image_signing_sign():
+    image = request.args.get("image", "secure-container-sandbox:v5")
+    key = request.args.get("key")
+    result = sign_image(image, key=key)
+    return jsonify({"ok": result.get("signed", False), **result})
+
+
+@api_bp.get("/api/image-signing/verify")
+def api_image_signing_verify():
+    image = request.args.get("image", "secure-container-sandbox:v5")
+    key = request.args.get("key")
+    result = verify_image(image, key=key)
+    return jsonify({"ok": result.get("verified", False), **result})
 
 
 def register_api(app):

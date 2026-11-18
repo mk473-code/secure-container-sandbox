@@ -1,0 +1,5 @@
+# Threat Intelligence Module (Layer 6 - Feature E)
+#
+# Supports importing trusted threat indicators and matching them against
+# available events. External feeds are optional; no threat intelligence is
+# fabricated.

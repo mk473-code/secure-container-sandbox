@@ -711,6 +711,13 @@ function render() {
     renderInvestigation();
     renderAnalytics();
     renderAudit();
+    renderTI();
+    renderRiskScore();
+    renderAnalyticsFull();
+    renderInvestigationTimeline();
+    renderNotifStatus();
+    renderDRStatus();
+    renderImageSigningStatus();
 }
 /* ------------------------------------------------------------------ */
 /*  Phase 2 render functions                                          */
@@ -831,6 +838,138 @@ function renderAudit() {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Phase 2 additional render functions                               */
+/* ------------------------------------------------------------------ */
+
+function renderTI() {
+    var rep = data.tiIndicators;
+    var el = document.getElementById("ti-matches");
+    if (!el) return;
+    if (!rep || !rep.ok) {
+        el.textContent = "Threat indicators not available.";
+        return;
+    }
+    el.innerHTML = "<strong>" + esc(rep.count) + "</strong> trusted indicators loaded.<br>" +
+                   "Source: " + esc(rep.file);
+}
+
+function renderRiskScore() {
+    var rep = data.riskScore;
+    var el = document.getElementById("risk-score");
+    if (!el) return;
+    if (!rep || !rep.ok || !Array.isArray(rep.scores)) {
+        el.textContent = "Risk scores not available.";
+        return;
+    }
+    var html = "";
+    for (var i = 0; i < rep.scores.length; i++) {
+        var s = rep.scores[i];
+        var level = String(s.risk_level || "UNKNOWN").toUpperCase();
+        var state = level === "CRITICAL" ? "off" : (level === "HIGH" ? "warn" : (level === "MEDIUM" ? "neutral" : "on"));
+        html += "<div class=\"status-row\"><strong>" + esc(s.workload) + "</strong> ";
+        html += "<span class=\"pill " + state + "\">" + esc(level) + "</span> ";
+        html += "Score: " + esc(s.score) + "<br>";
+        html += "<small>Factors: ";
+        var f = s.factors || {};
+        var keys = Object.keys(f);
+        for (var k = 0; k < keys.length; k++) {
+            var kn = keys[k];
+            html += esc(kn) + "=" + esc(f[kn].contribution) + (k < keys.length - 1 ? ", " : "");
+        }
+        html += "</small></div>";
+    }
+    el.innerHTML = html || "<p>No risk scores computed.</p>";
+}
+
+function renderAnalyticsFull() {
+    var rep = data.analytics;
+    var detEl = document.getElementById("analytics-detections");
+    var sevEl = document.getElementById("analytics-severity");
+    var respEl = document.getElementById("analytics-response");
+    if (!rep || !rep.ok) {
+        if (detEl) detEl.textContent = "Analytics not available.";
+        if (sevEl) sevEl.textContent = "Analytics not available.";
+        if (respEl) respEl.textContent = "Analytics not available.";
+        return;
+    }
+    var dt = rep.detection_trends || {};
+    if (detEl) {
+        detEl.innerHTML = "Total: " + esc(dt.total_detections || 0) + "<br>" +
+                          "Recent: " + esc(dt.recent_detections || 0);
+    }
+    var sd = rep.severity_distribution || {};
+    if (sevEl) {
+        var dist = sd.distribution || {};
+        sevEl.innerHTML = "CRITICAL: " + esc(dist.CRITICAL || 0) + "<br>" +
+                          "HIGH: " + esc(dist.HIGH || 0) + "<br>" +
+                          "WARNING: " + esc(dist.WARNING || 0);
+    }
+    var rs = rep.response_success_rate || {};
+    if (respEl) {
+        respEl.innerHTML = "Success rate: " + esc(rs.success_rate || 0) + "%<br>" +
+                           "Total: " + esc(rs.total || 0) + "<br>" +
+                           "Failed: " + esc(rs.failed || 0);
+    }
+}
+
+function renderInvestigationTimeline() {
+    var rep = data.investigationTimeline;
+    var el = document.getElementById("investigation-timeline");
+    if (!el) return;
+    if (!rep || !rep.ok) {
+        el.textContent = "Timeline not available.";
+        return;
+    }
+    var tl = rep.timeline || [];
+    var html = "<p><strong>" + esc(tl.length) + "</strong> timeline events.</p>";
+    for (var i = 0; i < tl.length && i < 10; i++) {
+        var e = tl[i];
+        html += "<div class=\"status-row\"><strong>" + esc(e.type) + "</strong> ";
+        html += esc(e.source) + ": " + esc(e.description || "") + " ";
+        html += formatTime(e.time) + "</div>";
+    }
+    el.innerHTML = html;
+}
+
+function renderNotifStatus() {
+    var rep = data.notifStatus;
+    var el = document.getElementById("notif-status");
+    if (!el) return;
+    if (!rep || !rep.ok) {
+        el.textContent = "Notification status not available.";
+        return;
+    }
+    var html = "Email: " + (rep.email_configured ? "configured" : "not configured") + "<br>" +
+               "Webhook: " + (rep.webhook_configured ? "configured" : "not configured");
+    el.innerHTML = html;
+}
+
+function renderDRStatus() {
+    var rep = data.drStatus;
+    var el = document.getElementById("dr-status");
+    if (!el) return;
+    if (!rep || !rep.ok) {
+        el.textContent = "Recovery status not available.";
+        return;
+    }
+    el.innerHTML = "Backups: " + esc(rep.backup_count || 0) + "<br>" +
+                   "Latest: " + esc(rep.latest_backup ? rep.latest_backup.backup_name : "none");
+}
+
+function renderImageSigningStatus() {
+    var rep = data.imageSigningStatus;
+    var el = document.getElementById("image-signing-status");
+    if (!el) return;
+    if (!rep) {
+        el.textContent = "Image signing status not available.";
+        return;
+    }
+    el.innerHTML = "Signed: " + (rep.signed ? "Yes" : "No") + "<br>" +
+                   "Method: " + esc(rep.method || "none") + "<br>" +
+                   "Verified: " + (rep.verified ? "Yes" : "No");
+}
+
+/* ------------------------------------------------------------------ */
 /*  Refresh — fetches all read-only endpoints once                    */
 /* ------------------------------------------------------------------ */
 /*  Refresh — fetches all read-only endpoints once                    */
@@ -882,11 +1021,192 @@ function refreshAll() {
     fetchEndpoint("/api/audit/summary", "auditSummary");
     fetchEndpoint("/api/audit/verify", "auditVerify");
 
+    /* Phase 2 - additional endpoints */
+    fetchEndpoint("/api/threat-intelligence/indicators", "tiIndicators");
+    fetchEndpoint("/api/risk/score", "riskScore");
+    fetchEndpoint("/api/analytics", "analytics");
+    fetchEndpoint("/api/investigation/timeline", "investigationTimeline");
+    fetchEndpoint("/api/notifications/status", "notifStatus");
+    fetchEndpoint("/api/recovery/status", "drStatus");
+    fetchEndpoint("/api/image-signing/verify", "imageSigningStatus");
+
     Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-                        11, 12, 13, 14, 15, 16, 17]).then(function () {
+                        11, 12, 13, 14, 15, 16, 17, 18, 19,
+                        20, 21, 22, 23, 24, 25]).then(function () {
         refreshInFlight = false;
         enableRefresh();
         render();
+    });
+}
+
+function runTiMatch() {
+    var btn = event.target;
+    var orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Matching…";
+    fetch(API_BASE + "/api/threat-intelligence/match", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({limit: 50})
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+        var el = document.getElementById("ti-matches");
+        if (el) {
+            if (data.ok) {
+                el.innerHTML = "<strong>" + data.count + "</strong> indicator matches found across " + data.events_scanned + " events.";
+            } else {
+                el.textContent = "Match failed.";
+            }
+        }
+        btn.disabled = false;
+        btn.textContent = orig;
+    })
+    .catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        var el = document.getElementById("ti-matches");
+        if (el) el.textContent = "Error: " + err;
+    });
+}
+
+function seedTi() {
+    var btn = event.target;
+    var orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Seeding…";
+    fetch(API_BASE + "/api/threat-intelligence/seed", {method: "POST"})
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        var el = document.getElementById("ti-matches");
+        if (el) el.textContent = data.created ? "Sample indicators seeded." : "Indicators already exist.";
+    })
+    .catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = orig;
+    });
+}
+
+function exportIncidents(fmt) {
+    var el = document.getElementById("export-status");
+    el.textContent = "Exporting…";
+    fetch(API_BASE + "/api/investigation/export?format=" + fmt)
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+        if (data.ok) {
+            el.textContent = "Exported " + data.count + " incidents to " + data.format + ".";
+        } else {
+            el.textContent = "Export failed.";
+        }
+    })
+    .catch(function (err) {
+        el.textContent = "Error: " + err;
+    });
+}
+
+function testNotification() {
+    var btn = event.target;
+    var orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Sending…";
+    var el = document.getElementById("test-notif-status");
+    el.textContent = "Sending test notification…";
+    fetch(API_BASE + "/api/notifications/test", {method: "POST"})
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        if (data.ok) {
+            var results = data.results || [];
+            var sent = results.filter(function (r) { return r.sent; }).length;
+            el.textContent = "Test sent: " + sent + "/" + results.length + " channels.";
+        } else {
+            el.textContent = "Test failed.";
+        }
+    })
+    .catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        el.textContent = "Error: " + err;
+    });
+}
+
+function createBackup() {
+    var btn = event.target;
+    var orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Backing up…";
+    var el = document.getElementById("dr-action-status");
+    el.textContent = "Creating backup…";
+    fetch(API_BASE + "/api/recovery/backup", {method: "POST"})
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        if (data.ok) {
+            el.textContent = "Backup created: " + data.files_backed_up + " files.";
+            refreshEndpoint("/api/recovery/list", "drBackups");
+        } else {
+            el.textContent = "Backup failed.";
+        }
+    })
+    .catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        el.textContent = "Error: " + err;
+    });
+}
+
+function signImage() {
+    var btn = event.target;
+    var orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Signing…";
+    var el = document.getElementById("image-signing-action");
+    el.textContent = "Signing image…";
+    fetch(API_BASE + "/api/image-signing/sign")
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        if (data.ok) {
+            el.textContent = "Image signed via " + data.method + ".";
+            refreshEndpoint("/api/image-signing/verify", "imageSigningStatus");
+        } else {
+            el.textContent = "Sign failed: " + (data.error || "unknown");
+        }
+    })
+    .catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        el.textContent = "Error: " + err;
+    });
+}
+
+function verifyImage() {
+    var btn = event.target;
+    var orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Verifying…";
+    var el = document.getElementById("image-signing-action");
+    el.textContent = "Verifying image…";
+    fetch(API_BASE + "/api/image-signing/verify")
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        if (data.ok) {
+            el.textContent = "Image verified via " + data.method + ".";
+        } else {
+            el.textContent = "Verify failed: " + (data.error || "not signed yet");
+        }
+    })
+    .catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = orig;
+        el.textContent = "Error: " + err;
     });
 }
 
