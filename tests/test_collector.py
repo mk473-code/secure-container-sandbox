@@ -7,6 +7,7 @@ answered (dry-run), stale/duplicate/unknown events handled honestly.
 
 import io
 import json
+import shlex
 import sys
 import tempfile
 import unittest
@@ -92,8 +93,9 @@ class SourceErrorSurfacingTest(unittest.TestCase):
     a silent stream end (the reconnect-loop footgun)."""
 
     def test_dead_source_surfaces_stderr(self):
-        cmd = (sys.executable + ' -c "import sys; '
-               "sys.stderr.write('boom' + chr(10)); sys.exit(3)" + '"')
+        cmd = shlex.join([sys.executable, "-c",
+                          "import sys; sys.stderr.write('boom' + chr(10));"
+                          " sys.exit(3)"])
         stream, _proc = collector._popen_stream(cmd)
         with self.assertRaises(RuntimeError) as cm:
             list(stream)
@@ -101,13 +103,14 @@ class SourceErrorSurfacingTest(unittest.TestCase):
         self.assertIn("code 3", str(cm.exception))
 
     def test_clean_source_streams_lines_without_error(self):
-        cmd = sys.executable + ' -c "print(1); print(2)"'
+        cmd = shlex.join([sys.executable, "-c", "print(1); print(2)"])
         stream, _proc = collector._popen_stream(cmd)
         self.assertEqual([line.strip() for line in stream], ["1", "2"])
 
     def test_follow_reports_source_stderr_via_on_reconnect(self):
-        cmd = (sys.executable + ' -c "import sys; '
-               "sys.stderr.write('boom' + chr(10)); sys.exit(3)" + '"')
+        cmd = shlex.join([sys.executable, "-c",
+                          "import sys; sys.stderr.write('boom' + chr(10));"
+                          " sys.exit(3)"])
         messages = []
         collector.follow(lambda: collector._popen_stream(cmd)[0],
                          max_reconnects=1, sleep=lambda _s: None,
@@ -115,8 +118,9 @@ class SourceErrorSurfacingTest(unittest.TestCase):
         self.assertTrue(any("boom" in m for m in messages))
 
     def test_stop_during_killed_source_is_quiet(self):
-        cmd = (sys.executable + ' -c "import sys; '
-               "sys.stderr.write('boom' + chr(10)); sys.exit(3)" + '"')
+        cmd = shlex.join([sys.executable, "-c",
+                          "import sys; sys.stderr.write('boom' + chr(10));"
+                          " sys.exit(3)"])
         stream, _proc = collector._popen_stream(cmd, lambda: True)
         self.assertEqual(list(stream), [])
 
