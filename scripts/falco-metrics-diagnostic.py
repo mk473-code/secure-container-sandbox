@@ -10,6 +10,7 @@ import argparse
 import copy
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -54,8 +55,8 @@ def load_backup(path):
 
 def instrument(original):
     config = yaml.safe_load(original)
-    if config.get("watch_config_files", True) is not True:
-        raise ValueError("automatic config watching disabled; refusing mutation")
+    if config.get("watch_config_files", True) is not False:
+        raise ValueError("signal diagnostic requires explicit watch_config_files: false")
     web = config.setdefault("webserver", {})
     if web.get("enabled") is not True or web.get("listen_port", 8765) != 8765:
         raise ValueError("expected enabled port8765 webserver")
@@ -73,6 +74,89 @@ def instrument(original):
         if key not in ("metrics", "webserver") and config.get(key) != baseline.get(key):
             raise ValueError("unexpected non-metrics change")
     return yaml.safe_dump(config, sort_keys=False)
+
+
+def node_read(node, *args):
+    if not re.fullmatch(r"scs-(worker|control-plane)", node):
+        raise RuntimeError("unexpected node")
+    result = subprocess.run(["docker", "exec", node, *args], capture_output=True,
+                            text=True, timeout=20)
+    if result.returncode:
+        raise RuntimeError(result.stderr[-1500:] or "node command failed")
+    return result.stdout
+
+
+def identities():
+    pods = json.loads(query("get", "pods", "-n", NAMESPACE,
+        "-l", "app.kubernetes.io/name=falco", "-o", "json"))["items"]
+    result = {}
+    for pod in pods:
+        name = pod["metadata"]["name"]
+        if pod["metadata"].get("deletionTimestamp"):
+            raise RuntimeError("Falco pod terminating")
+        node = pod["spec"]["nodeName"]
+        statuses = [c for c in pod["status"]["containerStatuses"] if c["name"] == "falco"]
+        if len(statuses) != 1 or "running" not in statuses[0]["state"]:
+            raise RuntimeError("Falco container not running")
+        cid = statuses[0]["containerID"].removeprefix("containerd://")
+        if not re.fullmatch(r"[a-f0-9]{64}", cid):
+            raise RuntimeError("invalid container identity")
+        inspect = json.loads(node_read(node, "crictl", "inspect", cid))
+        pid = int(inspect["info"]["pid"])
+        if pid <= 1:
+            raise RuntimeError("invalid Falco host PID")
+        cmd = node_read(node, "cat", f"/proc/{pid}/cmdline")
+        if cmd.rstrip("\0") != "/usr/bin/falco":
+            raise RuntimeError("Falco argv changed or PID is not Falco")
+        stat = node_read(node, "cat", f"/proc/{pid}/stat")
+        start = stat.rsplit(")", 1)[1].split()[19]
+        status = node_read(node, "cat", f"/proc/{pid}/status")
+        caught = next(line.split()[1] for line in status.splitlines() if line.startswith("SigCgt:"))
+        if not int(caught, 16) & 1:
+            raise RuntimeError("SIGHUP handler not installed")
+        result[name] = {"node": node, "cid": cid, "pid": pid, "start": start}
+    if sum(i["node"] == "scs-worker" for i in result.values()) != 1:
+        raise RuntimeError("expected exactly one worker Falco")
+    return result
+
+
+def verify_mounts(expected, targets, timeout=150):
+    deadline = time.monotonic() + timeout
+    last = "projection pending"
+    while time.monotonic() < deadline:
+        try:
+            if identities() != targets:
+                raise RuntimeError("Falco identity changed; refusing signal")
+            if all(node_read(i["node"], "cat", f"/proc/{i['pid']}/root/etc/falco/falco.yaml") == expected
+                   for i in targets.values()):
+                return
+        except Exception as exc:
+            last = str(exc)
+        time.sleep(5)
+    raise RuntimeError("mounted config not verified: " + last)
+
+
+def signal_worker(targets):
+    if identities() != targets:
+        raise RuntimeError("Falco identity changed; refusing signal")
+    worker = next(i for i in targets.values() if i["node"] == "scs-worker")
+    # Recheck starttime, exact argv and caught-HUP bit in the same node command
+    # that signals. Values are validated numeric identities, never shell prose.
+    script = r'''set -eu
+pid="$1"; start="$2"
+test "$(awk '{print $22}' /proc/$pid/stat)" = "$start"
+test "$(tr '\000' ' ' < /proc/$pid/cmdline)" = '/usr/bin/falco '
+mask=$(awk '/^SigCgt:/ {print $2}' /proc/$pid/status)
+test "$((0x$mask & 1))" = 1
+kill -HUP "$pid"
+'''
+    node_read(worker["node"], "sh", "-c", script, "falco-metrics", str(worker["pid"]), worker["start"])
+
+
+def activate(expected, targets, before):
+    verify_mounts(expected, targets)
+    signal_worker(targets)
+    wait_reload(before, worker_only=True)
 
 
 def replace_config(before, after):
@@ -106,7 +190,7 @@ def pod_status():
     return pods
 
 
-def wait_reload(before, timeout=110):
+def wait_reload(before, timeout=110, worker_only=False):
     deadline = time.monotonic() + timeout
     last = "no readiness response"
     while time.monotonic() < deadline:
@@ -114,10 +198,17 @@ def wait_reload(before, timeout=110):
             now = pod_status()
             if set(now) != set(before):
                 raise RuntimeError("Falco pod set changed during diagnostic")
+            if worker_only:
+                target_names = {n for n, i in identities().items() if i["node"] == "scs-worker"}
+                for n in set(before) - target_names:
+                    if now[n] != before[n]:
+                        raise RuntimeError("non-worker Falco reload state changed unexpectedly")
+            else:
+                target_names = set(before)
             applied = all(s.get("ready") is True and (
                 s.get("instance_id") != before[n].get("instance_id") or
                 s.get("applied_generation", 0) > before[n].get("applied_generation", 0))
-                for n, s in now.items())
+                for n, s in now.items() if n in target_names)
             if applied:
                 return now
             last = json.dumps(now)
@@ -143,31 +234,26 @@ def restore(journal_path):
     if digest != journal["backup_sha256"] or original != journal["original"]:
         raise RuntimeError("original backup changed; refusing restore")
     current = get_config()["data"].get(KEY)
-    if current == original and not journal.get("restore_before"):
-        status = pod_status()
-        if not all(v.get("ready") is True for v in status.values()):
-            raise RuntimeError("original data present but Falco readiness unverified")
-        print("Original data present; all Falco sources ready. No restore write needed.", flush=True)
-        return
     if current == original:
         print("Original ConfigMap data already present. Reload still needs verification.", flush=True)
         if journal.get("restored"):
             return
-        before = journal["restore_before"]
+        before = journal.get("restore_before", journal["before_apply"])
     elif current == journal["instrumented"]:
         try:
             before = pod_status()
         except Exception:
             # Broken instrumentation/readiness must never block the restore write.
             before = copy.deepcopy(journal["before_apply"])
-            for state in before.values():
-                state["applied_generation"] = state.get("applied_generation", 0) + 1
+            for name, state in before.items():
+                if journal["targets"][name]["node"] == "scs-worker":
+                    state["applied_generation"] = state.get("applied_generation", 0) + 1
         journal["restore_before"] = before
         save_journal(journal_path, journal)
         replace_config(current, original)
     else:
         raise RuntimeError("concurrent falco.yaml edit; refusing to overwrite it")
-    wait_reload(before)
+    activate(original, journal["targets"], before)
     journal["restored"] = True
     save_journal(journal_path, journal)
     print("RESTORED: exact original falco.yaml read back and Falco reload readiness verified.", flush=True)
@@ -180,12 +266,14 @@ def run(backup, seconds=120, exec_test=False):
     changed = instrument(original)
     if get_config()["data"].get(KEY) != original:
         raise RuntimeError("live config differs from original backup; refusing mutation")
+    targets = identities()
+    verify_mounts(original, targets)
     before = pod_status()
     if not all(v.get("ready") is True for v in before.values()):
         raise RuntimeError("Falco not ready before diagnostic")
     journal_path = backup.with_name("metrics-diagnostic-journal.json")
     journal = {"backup": str(backup.resolve()), "backup_sha256": digest,
-               "original": original, "instrumented": changed, "before_apply": before}
+               "original": original, "instrumented": changed, "before_apply": before, "targets": targets}
     # x mode: never replace an earlier recovery journal or the original backup.
     with journal_path.open("x", encoding="utf-8") as fh:
         json.dump(journal, fh, indent=2)
@@ -194,7 +282,7 @@ def run(backup, seconds=120, exec_test=False):
         os.fsync(fh.fileno())
     try:
         replace_config(original, changed)
-        wait_reload(before)
+        activate(changed, targets, before)
         print("METRICS ACTIVE. Rules/priority unchanged.", flush=True)
         deadline = time.monotonic() + seconds
         event_sent = False
@@ -247,6 +335,11 @@ def main(argv=None):
         if args.mode == "check":
             original, digest = load_backup(args.backup)
             instrument(original)
+            if get_config()["data"].get(KEY) != original:
+                raise RuntimeError("live config differs from original backup")
+            targets = identities()
+            verify_mounts(original, targets)
+            print("Read-only verified identities and mounted originals:", targets)
             print("Valid two-ConfigMap backup; SHA256 " + digest)
         elif args.mode == "restore":
             restore(args.backup.with_name("metrics-diagnostic-journal.json"))
