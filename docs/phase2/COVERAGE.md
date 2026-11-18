@@ -1,8 +1,8 @@
 # Phase 2 Coverage Matrix
 
 Status of every requirement in the Phase 2 master spec against the actual
-implementation in the `phase2/stage-22-docs` branch (the integrated top
-of the stacked draft PRs #2-#23; stage 22 is docs-only over stage 21).
+implementation in the `phase2/stage-30-final-docs` branch (the integrated
+top of the stacked draft PRs #2-#31; stage 30 is docs-only over stage 29).
 
 Legend: **done** = implemented and tested; **partial** = implemented with
 named limits; **gap** = not implemented; **laptop** = code ready, final
@@ -23,9 +23,14 @@ credentials or config.
 - Image signing: **owner** (stage 17 adds `.github/workflows/sign-image.yml`:
   manual-dispatch, keyless cosign signing; no signing run has executed -
   it needs a pushed image + registry credentials chosen by the owner)
-- Image provenance: partial (SBOM + digest pinning; no SLSA attestation)
-- Configurable deployment gates: partial (policy in code; not user-editable
-  config file)
+- Image provenance: done (stage 28 `supply_chain/attestation.py`:
+  in-toto/SLSA-style statement recording artifact SHA-256, builder, repo/ref,
+  build command and cited check reports; HMAC-SHA256 signing with an
+  owner-held key; unsigned statements are honestly reported "unsigned",
+  never "verified"; offline CLI generate/verify)
+- Configurable deployment gates: done (stage 26 `config/policy.json` +
+  strict loader/validator; gate severity resolves CLI flag > policy file >
+  hard-coded constant; invalid policy files fail closed to the constant)
 
 ### Layer 2 - Container security
 - Static Dockerfile/config checks: done (see Layer 1)
@@ -65,9 +70,10 @@ credentials or config.
   redaction, analysis log: done (pre-existing + stage 8 chaining)
 - Analysis records hash-chained + dashboard-visible: done (stage 8)
 - AI advisory-only boundary: done (no mutation imports; test enforced)
-- Trend analysis / periodic reports / detection gap analysis: partial
-  (stage 15 analytics summarizes windows; investigation report gives
-  per-case MITRE; no cross-time trend engine)
+- Trend analysis / periodic reports / detection gap analysis: done
+  (stage 27 `monitoring/risk_score.py`: windowed trend engine comparing
+  current vs previous window, rising/falling/stable/insufficient_history,
+  exposed at `/api/phase2/risk` and on the dashboard risk panel)
 
 ### Layer 7 - Hybrid cloud (AWS, optional)
 - Existing S3/CloudWatch integration preserved, status endpoints honest
@@ -86,9 +92,12 @@ credentials or config.
 - Honest live/historical/test-data/empty indicators: done (stages 11-12;
   rendered-pixel verified)
 - Analytics card: done (stage 15, `/api/phase2/analytics`)
-- Search/filtering: **gap** (list views only, no filter UI)
-- Notifications panel: **gap** (backend notifier exists, stage 19; no
-  dashboard notification UI)
+- Search/filtering: done (stage 29: client-side text + severity filter on
+  the incident cases table with a live "N of M" count)
+- Notifications panel: done (stage 29: "Recent risk events" panel fed by
+  `/api/phase2/risk`, provenance badges, synthetic events labeled as
+  down-scaled test data; the outbound webhook notifier stays owner-disabled
+  per H - the panel shows risk state, it does not send anything)
 - Access control in effect: **gap** (stage 14 RBAC is implemented but
   DISABLED BY DEFAULT; the API stays loopback-only/unconfigured, so no
   access-control claim is made until the owner enables and tests it)
@@ -100,14 +109,17 @@ credentials or config.
 - A Supply chain: partial (signing owner-run, see Layer 1)
 - B MITRE ATT&CK: done (mapping, display in cases, technique export)
 - C Investigation centre: done (timelines, correlation, classification,
-  JSON/CSV/PDF export); lifecycle management + notes: **gap**
+  JSON/CSV/PDF export); lifecycle management + notes: done (stage 25
+  `monitoring/case_lifecycle.py`: states new -> triaged -> contained ->
+  resolved -> closed (+ reopened), transition validation, append-only
+  notes, CLI, attached to `/api/phase2/investigation`, dashboard column)
 - D Tamper-evident audit: done (hash-chained incidents + analysis,
   verification function, tamper tests)
 - E Threat intelligence: done (stage 13 `monitoring/threat_intel.py`:
   local indicator list matched against alerts, match records + dashboard
   card; no invented feeds - the owner supplies the indicator source)
-- F Policy-as-code: partial (posture checks in code; no central policy
-  file format)
+- F Policy-as-code: done (stage 26 central policy file; user-editable,
+  strictly validated, safe defaults on a fresh checkout)
 - G Disaster recovery: done (stage 20 `scripts/backup-state.sh` /
   `restore-state.sh`: verified local tar.gz + sha256 manifest, traversal
   rejection, overwrite guard, dry-run; off-host copies remain the
@@ -118,11 +130,13 @@ credentials or config.
   external send has ever been made)
 - I Access control: **owner** (stage 14 RBAC roles/tokens implemented but
   disabled by default; not in effect - API remains loopback/unconfigured)
-- J Risk scoring: partial (k8s posture score 0-100 with per-check detail;
-  no composite explainable score)
+- J Risk scoring: done (stage 27 composite explainable 0-100 score:
+  severity + threat-intel hits + provenance + posture failures + lifecycle
+  state, full breakdown returned; synthetic-origin events down-scaled 5x;
+  unlabeled provenance is scored as unknown, never promoted to real)
 - K Security analytics: done (stage 15 `monitoring/analytics.py`:
   severity/rule/origin counts, detection-to-incident latency median,
-  dashboard card); full trend analytics: partial
+  dashboard card; stage 27 adds the cross-time trend engine)
 - L Multi-workload: done (stage 18 `monitoring/workload_config.py`:
   per-namespace respond/observe policy and severity overrides from
   config; observe-only namespaces are never acted on; default stays the
@@ -135,12 +149,14 @@ credentials or config.
 - Live simulations on Kind with real Falco: **laptop**
 
 ## Testing and performance (spec section 6)
-- 321 tests discovered across the full tracked test inventory (base
-  906f423 files plus all Phase 2 additions): 321 pass with 0 failures,
-  with the single documented exclusion
+- 405 tests discovered across the full tracked test inventory (base
+  906f423 files plus all Phase 2 additions): 399 pass with 0 failures,
+  with the single documented exclusion class
   `tests/test_security_gate.py::SecurityGateIntegrationTestCase`
-  (requires local Docker/Trivy images; CI deselects it the same way).
-  CI is green on every stage tip, runs through #105+ (stage 21).
+  (6 tests; requires local Docker/Trivy images; CI deselects it the same
+  way). CI was green on every stage tip through run #122 (stage 22);
+  stages 23-30 run the same unchanged workflow and the suite result above
+  is from the integrated local run of the full inventory.
 - Detection/response decision latency measured: done (attack-lab report,
   offline)
 - CPU/memory/storage/API benchmarks: **laptop** (meaningful only on the
@@ -173,12 +189,15 @@ credentials or config.
 - Docs reflect reality: this file + runbook
 
 ## Remaining gaps (explicit, not hidden)
-1. Investigation lifecycle management + notes (C)
-2. Dashboard search/filter UI, notification panel (Layer 8)
-3. Central policy file format (F)
-4. Composite risk score (J); cross-time trend engine (Layer 6/K)
-5. SLSA attestation; user-editable gate config (Layer 1)
-6. Live Kind proof of the full chain (owner machine, LAPTOP_RUNBOOK.md)
-7. Enabling + testing RBAC before any non-loopback API exposure (I)
-8. Enabling notifications/AWS sync/signing with owner credentials
+1. Live Kind proof of the full chain (owner machine, LAPTOP_RUNBOOK.md) -
+   the only acceptance step that cannot be done remotely
+2. Enabling + testing RBAC before any non-loopback API exposure (I)
+3. Enabling notifications/AWS sync/signing with owner credentials
    (H, Layer 7, Layer 1)
+4. Permitted/denied network tests and CPU/memory benchmarks on the target
+   machine (**laptop**)
+
+Stages 25-29 closed the previous gaps 1-5 (lifecycle, filter/notification
+UI, central policy file, composite risk + trend, attestation + editable
+gate config).
+

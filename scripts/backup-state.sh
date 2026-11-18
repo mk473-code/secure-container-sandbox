@@ -42,6 +42,13 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# MSYS/Git Bash: GNU tar treats "C:/..." as a remote host (host:file
+# syntax). Normalize Windows-style paths to /c/... when cygpath exists.
+if command -v cygpath >/dev/null 2>&1; then
+    ROOT="$(cygpath -u "$ROOT")"
+    DEST="$(cygpath -u "$DEST")"
+fi
+
 mkdir -p "$DEST"
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -104,3 +111,4 @@ fi
 
 echo "[backup] wrote $ARCHIVE"
 echo "[backup] manifest $MANIFEST ($count_manifest files, verified)"
+

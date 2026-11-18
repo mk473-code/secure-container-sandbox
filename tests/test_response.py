@@ -14,6 +14,7 @@ Covers the safety gates added in Phase 2 stage 3:
 
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -426,5 +427,33 @@ class TestAlertReading(unittest.TestCase):
         self.assertEqual(alerts[0]["rule"], "Sandbox Shell Spawned")
 
 
+class KubectlContextTest(unittest.TestCase):
+    """SCS_KUBECTL_CONTEXT pins every responder kubectl call to a context."""
+
+    def _capture(self, env_value):
+        env = {}
+        if env_value is not None:
+            env["SCS_KUBECTL_CONTEXT"] = env_value
+        with mock.patch.dict(os.environ, env, clear=False):
+            if env_value is None:
+                os.environ.pop("SCS_KUBECTL_CONTEXT", None)
+            with mock.patch.object(response.subprocess, "run") as mrun:
+                mrun.return_value = mock.Mock(returncode=0, stdout="ok",
+                                              stderr="")
+                response.kubectl(["get", "pods"])
+        return mrun.call_args[0][0]
+
+    def test_context_prepended_when_set(self):
+        cmd = self._capture("kind-scs")
+        self.assertEqual(cmd[:3], ["kubectl", "--context", "kind-scs"])
+        self.assertEqual(cmd[3:], ["get", "pods"])
+
+    def test_no_context_flag_when_unset(self):
+        cmd = self._capture(None)
+        self.assertEqual(cmd[:2], ["kubectl", "get"])
+        self.assertNotIn("--context", cmd)
+
+
 if __name__ == "__main__":
     unittest.main()
+

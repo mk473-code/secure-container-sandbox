@@ -54,6 +54,14 @@ if [ ! -f "$ARCHIVE" ]; then
 fi
 INTO="${INTO:-$ROOT}"
 
+# MSYS/Git Bash: GNU tar treats "C:/..." as a remote host (host:file
+# syntax). Normalize Windows-style paths to /c/... when cygpath exists.
+if command -v cygpath >/dev/null 2>&1; then
+    ROOT="$(cygpath -u "$ROOT")"
+    ARCHIVE="$(cygpath -u "$ARCHIVE")"
+    INTO="$(cygpath -u "$INTO")"
+fi
+
 # Reject archives with absolute paths or parent traversal before touching disk.
 if tar -tzf "$ARCHIVE" | grep -qE '^/|(^|/)\.\.(/|$)'; then
     echo "[restore] archive contains unsafe paths (absolute or '..'); refusing." >&2
@@ -84,3 +92,4 @@ fi
 mkdir -p "$INTO"
 tar -xzf "$ARCHIVE" -C "$INTO"
 echo "[restore] extracted $ARCHIVE into $INTO"
+

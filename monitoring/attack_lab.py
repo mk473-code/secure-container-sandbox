@@ -39,6 +39,9 @@ import detector  # noqa: E402
 import response  # noqa: E402
 
 DEFAULT_REPORT = PROJECT_ROOT / "monitoring" / "reports" / "attack-lab-report.json"
+# Lab alert/incident logs default to an isolated directory, NEVER the
+# live store: the rehearsal must not contaminate the acceptance trail.
+DEFAULT_LAB_DIR = PROJECT_ROOT / "monitoring" / "lab"
 
 NAMESPACE = "secure-container-sandbox"
 DEPLOYMENT = "secure-container-sandbox"
@@ -91,15 +94,26 @@ def _respond(alert: dict, incident_log: Path) -> tuple[dict, float]:
 
 
 def run_lab(incident_log: Path, alert_log: Path,
-            report_path: Path = DEFAULT_REPORT) -> dict:
-    """Execute all scenarios against fresh logs; return the report dict."""
+            report_path: Path = DEFAULT_REPORT, *, force: bool = False) -> dict:
+    """Execute all scenarios against fresh logs; return the report dict.
+
+    Existing log files are never removed silently: if either target exists
+    and force is not set, FileExistsError is raised instead of destroying
+    what may be the live alert/incident store.
+    """
     incident_log = Path(incident_log)
     alert_log = Path(alert_log)
     report_path = Path(report_path)
     for p in (incident_log, alert_log):
         p.parent.mkdir(parents=True, exist_ok=True)
-        if p.exists():
-            p.unlink()
+    existing = [p for p in (incident_log, alert_log) if p.exists()]
+    if existing and not force:
+        names = ", ".join(str(p) for p in existing)
+        raise FileExistsError(
+            f"[attack-lab] refusing to overwrite existing log(s): {names}. "
+            f"Choose other paths or pass --force to replace them.")
+    for p in existing:
+        p.unlink()
 
     scenarios = []
     seen = {}  # detector dedupe map carried across the burst
@@ -209,12 +223,24 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--incident-log", type=Path,
-                        default=response.DEFAULT_INCIDENT_LOG)
+                        default=DEFAULT_LAB_DIR / "incident-log.jsonl",
+                        help="Lab incident log (default: isolated "
+                             "monitoring/lab/, never the live store).")
     parser.add_argument("--alert-log", type=Path,
-                        default=detector.DEFAULT_ALERT_LOG)
+                        default=DEFAULT_LAB_DIR / "alert-log.jsonl",
+                        help="Lab alert log (default: isolated "
+                             "monitoring/lab/, never the live store).")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument("--force", action="store_true",
+                        help="Replace existing lab logs (needed only when "
+                             "re-running into the same paths).")
     args = parser.parse_args(argv)
-    report = run_lab(args.incident_log, args.alert_log, args.report)
+    try:
+        report = run_lab(args.incident_log, args.alert_log, args.report,
+                         force=args.force)
+    except FileExistsError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     print(f"[attack-lab] {report['scenarios_passed']}/"
           f"{report['scenarios_total']} scenarios passed; chain "
           f"{'intact' if report['incident_chain_ok'] else 'BROKEN'}; "
@@ -224,3 +250,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

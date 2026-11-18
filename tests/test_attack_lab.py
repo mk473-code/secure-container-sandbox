@@ -63,5 +63,46 @@ class AttackLabTest(unittest.TestCase):
         self.assertGreater(self.report["max_respond_ms"], 0)
 
 
+class PreservationTest(unittest.TestCase):
+    """The lab must never destroy live or user-supplied logs."""
+
+    def test_default_logs_are_isolated_from_live_store(self):
+        import detector  # noqa: E402
+        import response  # noqa: E402
+        lab_inc = attack_lab.DEFAULT_LAB_DIR / "incident-log.jsonl"
+        lab_al = attack_lab.DEFAULT_LAB_DIR / "alert-log.jsonl"
+        self.assertNotEqual(lab_inc, response.DEFAULT_INCIDENT_LOG)
+        self.assertNotEqual(lab_al, detector.DEFAULT_ALERT_LOG)
+        self.assertEqual(lab_inc.parent.name, "lab")
+        self.assertEqual(lab_al.parent.name, "lab")
+
+    def test_existing_logs_are_never_unlinked_silently(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            inc = root / "incident-log.jsonl"
+            al = root / "alerts.jsonl"
+            inc.write_text("sentinel-incident\n", encoding="utf-8")
+            al.write_text("sentinel-alert\n", encoding="utf-8")
+            code = attack_lab.main([
+                "--incident-log", str(inc),
+                "--alert-log", str(al),
+                "--report", str(root / "report.json")])
+            self.assertEqual(code, 2)
+            self.assertEqual(inc.read_text(encoding="utf-8"),
+                             "sentinel-incident\n")
+            self.assertEqual(al.read_text(encoding="utf-8"),
+                             "sentinel-alert\n")
+
+    def test_force_allows_rerun_on_lab_logs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            args = ["--incident-log", str(root / "i.jsonl"),
+                    "--alert-log", str(root / "a.jsonl"),
+                    "--report", str(root / "r.jsonl"), "--force"]
+            self.assertEqual(attack_lab.main(args), 0)
+            self.assertEqual(attack_lab.main(args), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
+
