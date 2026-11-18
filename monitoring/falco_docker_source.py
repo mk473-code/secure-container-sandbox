@@ -1,111 +1,180 @@
-"""Stream Falco JSON events from a Kind node over `docker exec`.
+"""Stream current Falco CRI logs over Docker, without the Kubernetes API.
 
-The Kubernetes API host path (port-forwarded through Docker Desktop) has
-proven unstable for long-lived streams on some Windows hosts. This source
-reads the Falco container's CRI log files directly on the node filesystem
-via `docker exec <node> tail -F`, strips the CRI log prefix in Python
-(no shell pipelines, no quoting for the user to audit), and emits pure
-JSON lines on stdout - exactly what the collector's detector parses.
-
-Used by the collector as:
-    --source-cmd "python -m monitoring.falco_docker_source --node scs-worker"
-
-Design notes:
-- No Kubernetes API involved: the stream rides Docker's own transport.
-- tail -n 0 starts at the end of the current log (no replay of old
-  events); -F follows across log rotation by name.
-- stdbuf -oL keeps tail's stdout line-buffered through the pipe.
-- CRI "P" (partial) records are dropped and counted on stderr; Falco
-  JSON lines are far below the CRI partial threshold, so a dropped
-  partial indicates something unusual and is reported, not hidden.
-- When docker exec dies, this process exits nonzero with the exit code
-  on stderr, which the collector's reconnect loop surfaces verbatim.
+Discover the running Falco container through crictl, derive its log path
+from the observed namespace/pod/UID/attempt layout, and recheck every five seconds so restarts cannot silently leave
+the reader attached to an old attempt. Startup preflight failures stop with exit 78 rather than retrying forever;
+this includes a sensor that is not running yet, not only bad configuration.
+Runtime interruptions exit 1 for reconnect.
 """
 
 import argparse
+import json
+import queue
 import re
+import signal
 import subprocess
 import sys
+import threading
+import time
 
-CRI_PREFIX_FIELDS = 3  # timestamp, stream (stdout|stderr), flag (F|P)
-
-# Pod log directories are <namespace>_<pod-name>_<32-hex pod uid>. Matching
-# the uid suffix keeps look-alike names (e.g. a "falco-rules" configmap
-# directory, which has no logs) out of the source.
-
-
-def _pod_dir_re(namespace: str, pod_prefix: str) -> re.Pattern:
-    return re.compile(r"^{}{}[a-z0-9]+_[0-9a-f]{{32}}$".format(
-        re.escape(namespace + "_"), re.escape(pod_prefix)))
+DOCKER = ["docker"]
+CONFIG_ERROR = 78
+RECHECK_SECONDS = 5.0
+COMMAND_TIMEOUT = 15
 
 
-def list_falco_logs(node: str, namespace: str = "monitoring",
-                    pod_prefix: str = "falco-") -> list[str]:
-    """Return sorted CRI log paths for the Falco pods on the node."""
-    out = subprocess.run(
-        ["docker", "exec", node, "ls", "/var/log/pods"],
-        capture_output=True, text=True, check=True).stdout
-    match = _pod_dir_re(namespace, pod_prefix).match
-    return sorted(
-        "/var/log/pods/{}/falco/0.log".format(line.strip())
-        for line in out.splitlines()
-        if match(line.strip()))
+class SourceError(RuntimeError):
+    pass
 
 
-def cri_payload(line: str) -> str | None:
-    """Extract the JSON payload from a CRI log line, or None to skip.
+def docker_read(node, *args):
+    try:
+        result = subprocess.run(DOCKER + ["exec", node, *args],
+                                capture_output=True, text=True,
+                                timeout=COMMAND_TIMEOUT, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        detail = getattr(exc, "stderr", None) or str(exc)
+        raise SourceError(str(detail)[-4096:]) from exc
+    return result.stdout
 
-    CRI format: ``<timestamp> <stdout|stderr> <F|P> <content>``.
-    Partial ("P") records, malformed lines and non-JSON content
-    (e.g. ``==> path <==`` headers from tail) return None.
-    """
-    parts = line.rstrip("\n").split(" ", CRI_PREFIX_FIELDS)
-    if len(parts) <= CRI_PREFIX_FIELDS:
+
+def discover(node, namespace="monitoring", pod_prefix="falco-"):
+    """Select exactly one running Falco container, never a stale log dir."""
+    try:
+        containers = json.loads(docker_read(
+            node, "crictl", "ps", "--name", "falco", "-o", "json"))["containers"]
+        matches = [c for c in containers
+                   if c.get("state") == "CONTAINER_RUNNING"
+                   and c.get("metadata", {}).get("name") == "falco"
+                   and c.get("labels", {}).get("io.kubernetes.pod.namespace") == namespace
+                   and c.get("labels", {}).get("io.kubernetes.pod.name", "").startswith(pod_prefix)]
+        if len(matches) != 1:
+            raise SourceError("expected exactly one running Falco container in "
+                              f"{namespace} on {node}; found {len(matches)}. "
+                              "Sensor may still be starting; check its state before rerunning.")
+        container = matches[0]
+        cid = container["id"]
+        if not re.fullmatch(r"[0-9a-f]{12,64}", cid):
+            raise SourceError("invalid CRI container id")
+        labels = container["labels"]
+        pod = labels["io.kubernetes.pod.name"]
+        uid = labels["io.kubernetes.pod.uid"]
+        attempt = container["metadata"]["attempt"]
+        if (not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", namespace)
+                or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", pod)
+                or not re.fullmatch(r"[0-9a-fA-F-]{32,36}", uid)
+                or type(attempt) is not int or attempt < 0):
+            raise SourceError("invalid CRI log path metadata")
+        path = f"/var/log/pods/{namespace}_{pod}_{uid}/falco/{attempt}.log"
+        docker_read(node, "test", "-r", path)
+        return cid, path
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SourceError("invalid CRI discovery response: " + str(exc)) from exc
+
+
+def cri_payload(line):
+    parts = line.rstrip("\n").split(" ", 3)
+    if len(parts) != 4 or parts[2] != "F":
         return None
-    if parts[2] != "F":
-        return None
-    payload = parts[CRI_PREFIX_FIELDS].strip()
+    payload = parts[3].strip()
     return payload if payload.startswith("{") else None
 
 
-def stream(node: str, paths: list[str]) -> int:
-    """Follow the logs, printing JSON payloads; return the exit code."""
-    cmd = ["docker", "exec", node, "stdbuf", "-oL",
-           "tail", "-n", "0", "-F"] + paths
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
-    dropped_partials = 0
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        payload = cri_payload(line)
-        if payload is None:
-            parts = line.split(" ", CRI_PREFIX_FIELDS)
-            if len(parts) > CRI_PREFIX_FIELDS and parts[2] == "P":
-                dropped_partials += 1
-                print("falco_docker_source: dropped {} CRI partial "
-                      "record(s)".format(dropped_partials),
-                      file=sys.stderr, flush=True)
-            continue
-        print(payload, flush=True)
-    return proc.wait()
+class Tail:
+    """Bounded stdout queue; stderr goes straight to the collector's drain."""
+    def __init__(self, node, path, replay=False):
+        self.proc = subprocess.Popen(
+            DOCKER + ["exec", node, "stdbuf", "-oL", "tail", "-n",
+                      "+1" if replay else "0", "-F", path],
+            stdout=subprocess.PIPE, text=True)
+        self.lines = queue.Queue(maxsize=256)
+        self.closed = threading.Event()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            while not self.closed.is_set():
+                try:
+                    self.lines.put(line, timeout=0.2)
+                    break
+                except queue.Full:
+                    pass
+            if self.closed.is_set():
+                break
+
+    def close(self):
+        self.closed.set()
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=2)
+        self.reader.join(timeout=2)
+        self.proc.stdout.close()
 
 
-def main(argv: list[str] | None = None) -> int:
+def stream(node, current, namespace="monitoring", pod_prefix="falco-",
+           should_stop=lambda: False, recheck_seconds=RECHECK_SECONDS):
+    tail = Tail(node, current[1], replay=True)
+    deadline = time.monotonic() + recheck_seconds
+    dropped = 0
+    try:
+        while not should_stop():
+            try:
+                line = tail.lines.get(timeout=0.2)
+            except queue.Empty:
+                if tail.proc.poll() is not None and not tail.reader.is_alive():
+                    raise SourceError(f"Docker log stream exited with code {tail.proc.returncode}")
+            else:
+                payload = cri_payload(line)
+                if payload is not None:
+                    print(payload, flush=True)
+                elif len(line.split(" ", 3)) == 4 and line.split(" ", 3)[2] == "P":
+                    dropped += 1
+                    print(f"falco_docker_source: dropped {dropped} CRI partial record(s)",
+                          file=sys.stderr, flush=True)
+            if time.monotonic() >= deadline:
+                selected = discover(node, namespace, pod_prefix)
+                if selected != current:
+                    tail.close()
+                    tail = Tail(node, selected[1], replay=True)
+                    current = selected
+                    print("falco_docker_source: switched to current Falco log " + current[1],
+                          file=sys.stderr, flush=True)
+                deadline = time.monotonic() + recheck_seconds
+    finally:
+        tail.close()
+    return 0
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--node", required=True,
-                        help="Kind node container (e.g. scs-worker)")
+    parser.add_argument("--node", required=True)
     parser.add_argument("--namespace", default="monitoring")
     parser.add_argument("--pod-prefix", default="falco-")
     args = parser.parse_args(argv)
-    paths = list_falco_logs(args.node, args.namespace, args.pod_prefix)
-    if not paths:
-        print("falco_docker_source: no Falco logs found on node "
-              "{}".format(args.node), file=sys.stderr)
+    stopped = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stopped.set())
+    try:
+        current = discover(args.node, args.namespace, args.pod_prefix)
+        # Fail once for missing node utilities instead of reconnecting forever.
+        docker_read(args.node, "stdbuf", "--version")
+        docker_read(args.node, "tail", "--version")
+    except (SourceError, OSError) as exc:
+        print(f"falco_docker_source: startup preflight failed (stopping): {exc}", file=sys.stderr, flush=True)
+        return CONFIG_ERROR
+    print("falco_docker_source: selected " + current[1] +
+          " (selection only, event flow not yet verified)", file=sys.stderr, flush=True)
+    try:
+        return stream(args.node, current, args.namespace, args.pod_prefix,
+                      should_stop=stopped.is_set)
+    except (SourceError, OSError) as exc:
+        print(f"falco_docker_source: stream error: {exc}", file=sys.stderr, flush=True)
         return 1
-    code = stream(args.node, paths)
-    if code:
-        print("falco_docker_source: docker exec stream exited with "
-              "code {}".format(code), file=sys.stderr)
-    return code
 
 
 if __name__ == "__main__":
