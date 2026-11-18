@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
+from contextlib import redirect_stderr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "monitoring"))
@@ -125,6 +127,95 @@ class SourceErrorSurfacingTest(unittest.TestCase):
         self.assertEqual(list(stream), [])
 
 
+
+
+class NoisySourceTest(unittest.TestCase):
+    def test_stop_ends_idle_source_without_waiting_for_a_new_event(self):
+        import threading
+        stopped = threading.Event()
+        cmd = shlex.join([sys.executable, "-c", "import time; time.sleep(30)"])
+        stream, proc = collector._popen_stream(cmd, stopped.is_set)
+        timer = threading.Timer(0.1, stopped.set)
+        timer.start()
+        try:
+            self.assertEqual(list(stream), [])
+            self.assertIsNotNone(proc.poll())
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+
+    def test_large_stderr_does_not_block_stdout_and_error_tail_is_bounded(self):
+        cmd = shlex.join([sys.executable, "-c",
+                          "import sys; sys.stderr.write('x'*200000 + 'END'); "
+                          "sys.stderr.flush(); print('event'); sys.exit(3)"])
+        stream, proc = collector._popen_stream(cmd)
+        # A watchdog makes a deadlock a test failure instead of a stuck CI job.
+        import threading
+        watchdog = threading.Timer(10, proc.kill)
+        watchdog.start()
+        try:
+            with redirect_stderr(io.StringIO()) as diagnostics:
+                self.assertEqual(next(stream).strip(), "event")
+                with self.assertRaises(RuntimeError) as cm:
+                    next(stream)
+            self.assertIn("END", str(cm.exception))
+            self.assertLess(len(str(cm.exception)), 17000)
+            self.assertIn("[source]", diagnostics.getvalue())
+        finally:
+            watchdog.cancel()
+
+class SourceConfigurationTest(unittest.TestCase):
+    def test_follow_main_writes_only_explicit_log_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            alerts, incidents = root / "alerts.jsonl", root / "incidents.jsonl"
+            event = _event("Sandbox Shell Spawned", "sh spawned")
+            cmd = shlex.join([sys.executable, "-c", "print(" + repr(event) + ")"])
+            with mock.patch.object(collector.signal, "signal"), \
+                    mock.patch.object(collector.time, "sleep"), \
+                    redirect_stderr(io.StringIO()):
+                self.assertEqual(collector.main([
+                    "--follow", "--dry-run", "--max-reconnects", "1",
+                    "--source-cmd", cmd, "--alert-log", str(alerts),
+                    "--incident-log", str(incidents)]), 0)
+            self.assertTrue(alerts.exists())
+            self.assertEqual(audit.read_chain(incidents)[0]["result"],
+                             "dry_run_planned")
+            self.assertTrue((root / "collector-watermark.txt").exists())
+            self.assertTrue((root / "collector-heartbeat.json").exists())
+
+    def test_exit_78_stops_without_retry_and_marks_failed(self):
+        cmd = shlex.join([sys.executable, "-c",
+                          "import sys; sys.stderr.write('bad setup'); sys.exit(78)"])
+        calls = []
+        with tempfile.TemporaryDirectory() as td:
+            heartbeat = Path(td) / "health.json"
+            def factory():
+                calls.append(True)
+                return collector._popen_stream(cmd)[0]
+            with self.assertRaises(collector.SourceConfigurationError):
+                collector.follow(factory, sleep=lambda _: self.fail("must not sleep"),
+                                 heartbeat_path=heartbeat)
+            self.assertEqual(len(calls), 1)
+            health = json.loads(heartbeat.read_text())
+            self.assertEqual(health["source_state"], "failed")
+            self.assertIn("bad setup", health["source_error"])
+
+    def test_main_returns_78_and_honors_isolated_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            alerts, incidents = root / "alerts", root / "incidents"
+            argv = ["--follow", "--dry-run", "--alert-log", str(alerts),
+                    "--incident-log", str(incidents)]
+            with mock.patch.object(collector, "follow",
+                                   side_effect=collector.SourceConfigurationError("bad setup")) as follow, \
+                    mock.patch.object(collector.signal, "signal"), \
+                    redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(collector.main(argv), 78)
+            self.assertEqual(follow.call_args.kwargs["alert_log"], alerts)
+            self.assertEqual(follow.call_args.kwargs["incident_log"], incidents)
+            self.assertIn("not retrying", err.getvalue())
+
 if __name__ == "__main__":
     unittest.main()
-
