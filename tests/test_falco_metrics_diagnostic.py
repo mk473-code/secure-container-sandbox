@@ -1,5 +1,7 @@
 """Synthetic tests of diagnostic safety/restore, not live cluster evidence."""
 import importlib.util
+import io
+from contextlib import redirect_stdout
 import json
 from pathlib import Path
 import tempfile
@@ -107,6 +109,26 @@ class DiagnosticTest(unittest.TestCase):
         with mock.patch.object(diag, "get_config", return_value={"data": {"falco.yaml": changed}}), mock.patch.object(diag, "pod_status", side_effect=RuntimeError("sensor unavailable")), mock.patch.object(diag, "replace_config") as replace, mock.patch.object(diag, "wait_reload"):
             diag.restore(journal_path)
             replace.assert_called_once_with(changed, original)
+
+    def test_exec_test_runs_once_after_baseline_and_restores(self):
+        calls = []
+        def query(*args, **kwargs):
+            calls.append(args)
+            if args[:2] == ("get", "pods"):
+                return json.dumps({"items": [{"metadata": {"name": "falco-test"},
+                                             "spec": {"nodeName": "scs-worker"}}]})
+            if args[:2] == ("get", "--raw"):
+                return "falco_n_evts 12\n"
+            if args[0] == "exec":
+                return "uid=100(appuser)\n"
+            self.fail("unexpected query")
+        with mock.patch.object(diag, "get_config", return_value={"data": {"falco.yaml": ORIGINAL}}), mock.patch.object(diag, "pod_status", return_value=BEFORE), mock.patch.object(diag, "replace_config"), mock.patch.object(diag, "wait_reload"), mock.patch.object(diag, "restore") as restore, mock.patch.object(diag, "query", side_effect=query), mock.patch.object(diag.time, "monotonic", side_effect=[0, 0, 200]), mock.patch.object(diag.time, "sleep"), redirect_stdout(io.StringIO()) as out:
+            diag.run(self.backup, 120, exec_test=True)
+        self.assertEqual(calls[-1], ("exec", "-n", "secure-container-sandbox", "deploy/secure-container-sandbox", "--", "sh", "-c", "id"))
+        self.assertEqual(sum(c[0] == "exec" for c in calls), 1)
+        self.assertEqual(calls[1][0:2], ("get", "--raw"))
+        self.assertIn("uid=100(appuser)", out.getvalue())
+        restore.assert_called_once()
 
     def test_readiness_requires_new_applied_generation(self):
         unchanged = BEFORE
