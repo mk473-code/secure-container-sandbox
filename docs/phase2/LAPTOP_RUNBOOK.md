@@ -74,8 +74,24 @@ with the one running the sandbox workload):
 python -m monitoring.collector --dry-run --follow --source-cmd "python -m monitoring.falco_docker_source --node scs-worker"
 ```
 
-Both sources deliver the same real Falco JSON; the Docker route changes
-nothing on the cluster and is not a synthetic substitute.
+The Docker source selects exactly one running `falco` container in the
+requested namespace using node-local CRI metadata, derives the current
+pod UID/attempt log path and checks readability. It rechecks every five
+seconds and switches when the running container changes. It replays the
+current file on startup/switch; collector watermark and duplicate gates
+handle replays. Files deleted or rotated away while offline can still be
+lost. It requires node-local `crictl`, `stdbuf`, and `tail`.
+
+Startup preflight failure exits 78, so the collector stops once instead
+of retrying forever. The sensor may still be starting; check its state
+before rerunning. Runtime interruptions reconnect with backoff. The
+Docker route changes nothing on the cluster and is not a synthetic
+substitute, but it does not repair an unhealthy node/container runtime.
+
+A selected-path message, silence, or a startup heartbeat is NOT evidence
+that events are flowing. Only the fresh real event and persisted incident
+in Step 3 verify that path. Check for independent responders before the
+event: this collector's `--dry-run` does not disable other processes.
 
 Use `--follow`, not a plain pipe: only an explicitly configured source
 counts as a configured Falco collection path, so the dashboard's live
@@ -201,6 +217,5 @@ python -m ai.analysis
   detection still records the event observationally.
 - Restore state: `bash scripts/restore-state.sh backups/<archive>.tar.gz --dry-run`
   to preview, then with `--force` if you accept overwriting live state.
-
 
 
