@@ -13,7 +13,11 @@ spec = importlib.util.spec_from_file_location("falco_diag", Path(__file__).resol
 diag = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(diag)
 
-ORIGINAL = "priority: warning\njson_output: true\nwebserver:\n  enabled: true\n  listen_port: 8765\n  prometheus_metrics_enabled: false\nmetrics:\n  enabled: false\nrules_files: [/etc/falco/rules.d]\n"
+REAL_IDENTITIES = diag.identities
+REAL_MOUNTS = diag.verify_mounts
+REAL_SIGNAL = diag.signal_worker
+
+ORIGINAL = "priority: warning\njson_output: true\nwebserver:\n  enabled: true\n  listen_port: 8765\n  prometheus_metrics_enabled: false\nmetrics:\n  enabled: false\nrules_files: [/etc/falco/rules.d]\nwatch_config_files: false\n"
 BEFORE = {"falco-test": {"ready": True, "instance_id": "a", "applied_generation": 1}}
 
 
@@ -24,6 +28,12 @@ class DiagnosticTest(unittest.TestCase):
         self.backup.write_text(json.dumps({"items": [
             {"kind": "ConfigMap", "metadata": {"name": "falco", "namespace": "monitoring"}, "data": {"falco.yaml": ORIGINAL}},
             {"kind": "ConfigMap", "metadata": {"name": "falco-rules", "namespace": "monitoring"}, "data": {"sandbox-rules.yaml": "synthetic rules"}}]}))
+
+        self.targets = {"falco-test": {"node": "scs-worker", "cid": "a"*64, "pid": 10, "start": "3"}}
+        for name in ("identities", "verify_mounts", "signal_worker"):
+            patcher = mock.patch.object(diag, name, return_value=self.targets if name == "identities" else None)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -46,7 +56,7 @@ class DiagnosticTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             diag.load_backup(self.backup)
         with self.assertRaises(ValueError):
-            diag.instrument(ORIGINAL + "watch_config_files: false\n")
+            diag.instrument(ORIGINAL.replace("watch_config_files: false", "watch_config_files: true"))
 
     def test_patch_optimistic_tests_and_stdin(self):
         config = {"metadata": {"resourceVersion": "7"}, "data": {"falco.yaml": ORIGINAL}}
@@ -90,11 +100,11 @@ class DiagnosticTest(unittest.TestCase):
         changed = diag.instrument(original)
         journal_path = self.backup.with_name("metrics-diagnostic-journal.json")
         journal_path.write_text(json.dumps({"backup": str(self.backup), "backup_sha256": digest,
-            "original": original, "instrumented": changed, "before_apply": BEFORE}))
+            "original": original, "instrumented": changed, "before_apply": BEFORE, "targets": self.targets}))
         with mock.patch.object(diag, "get_config", return_value={"data": {"falco.yaml": changed}}), mock.patch.object(diag, "pod_status", return_value=BEFORE), mock.patch.object(diag, "replace_config") as replace, mock.patch.object(diag, "wait_reload") as wait:
             diag.restore(journal_path)
             replace.assert_called_once_with(changed, original)
-            wait.assert_called_once_with(BEFORE)
+            wait.assert_called_once_with(BEFORE, worker_only=True)
         self.assertTrue(json.loads(journal_path.read_text())["restored"])
         self.backup.write_text(self.backup.read_text() + " ")
         with self.assertRaisesRegex(RuntimeError, "backup changed"):
@@ -105,7 +115,7 @@ class DiagnosticTest(unittest.TestCase):
         changed = diag.instrument(original)
         journal_path = self.backup.with_name("metrics-diagnostic-journal.json")
         journal_path.write_text(json.dumps({"backup": str(self.backup), "backup_sha256": digest,
-            "original": original, "instrumented": changed, "before_apply": BEFORE}))
+            "original": original, "instrumented": changed, "before_apply": BEFORE, "targets": self.targets}))
         with mock.patch.object(diag, "get_config", return_value={"data": {"falco.yaml": changed}}), mock.patch.object(diag, "pod_status", side_effect=RuntimeError("sensor unavailable")), mock.patch.object(diag, "replace_config") as replace, mock.patch.object(diag, "wait_reload"):
             diag.restore(journal_path)
             replace.assert_called_once_with(changed, original)
@@ -129,6 +139,38 @@ class DiagnosticTest(unittest.TestCase):
         self.assertEqual(calls[1][0:2], ("get", "--raw"))
         self.assertIn("uid=100(appuser)", out.getvalue())
         restore.assert_called_once()
+
+    def test_projection_must_match_before_return(self):
+        with mock.patch.object(diag, "node_read", side_effect=["old", "desired"]), mock.patch.object(diag.time, "sleep") as sleep:
+            REAL_MOUNTS("desired", self.targets)
+            sleep.assert_called_once()
+
+    def test_changed_identity_refuses_signal(self):
+        with mock.patch.object(diag, "identities", return_value={}), mock.patch.object(diag, "node_read") as read:
+            with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                REAL_SIGNAL(self.targets)
+            read.assert_not_called()
+
+    def test_signal_is_worker_only_and_guarded(self):
+        with mock.patch.object(diag, "node_read") as read:
+            REAL_SIGNAL(self.targets)
+            args = read.call_args.args
+            self.assertEqual(args[:3], ("scs-worker", "sh", "-c"))
+            self.assertIn("SigCgt", args[3])
+            self.assertIn("kill -HUP", args[3])
+            self.assertIn("/cmdline", args[3])
+            self.assertEqual(args[-2:], ("10", "3"))
+
+    def test_identity_checks_handler_and_exact_argv(self):
+        pod = {"metadata": {"name": "falco-test"}, "spec": {"nodeName": "scs-worker"}, "status": {"containerStatuses": [{"name": "falco", "state": {"running": {}}, "containerID": "containerd://"+"a"*64}]}}
+        stat = "10 (falco) " + " ".join(["0"]*19+["3"]+["0"]*4)
+        for cmd, mask in (("/usr/bin/falco\0", "1"), ("/bin/sh\0", "1"), ("/usr/bin/falco\0", "0")):
+            with mock.patch.object(diag, "query", return_value=json.dumps({"items": [pod]})), mock.patch.object(diag, "node_read", side_effect=[json.dumps({"info": {"pid": 10}}), cmd, stat, "SigCgt:\t"+mask]):
+                if cmd.startswith("/usr/bin/falco") and mask == "1":
+                    self.assertEqual(REAL_IDENTITIES(), self.targets)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        REAL_IDENTITIES()
 
     def test_readiness_requires_new_applied_generation(self):
         unchanged = BEFORE
