@@ -6,10 +6,12 @@ security across containerization, vulnerability scanning, Kubernetes isolation,
 runtime monitoring, automated response, AWS archival/observability, and
 AI-assisted security analysis.
 
-Project status: All seven modules are implemented. Modules 1–5 provide
-the authoritative enforcement path, Module 6 provides AWS archival and
-observability, and Module 7 provides advisory-only AI-assisted analysis.
-The AI layer never makes or overrides enforcement decisions.
+Project status: **Phase 2 complete** — 8 security layers implemented and integrated.
+The original 7-module enforcement path (Modules 1–7) is preserved and wrapped by
+8 additional security layers. Modules 1–5 form the authoritative enforcement
+path, Module 6 provides AWS archival/observability, and Module 7 provides
+advisory-only AI-assisted analysis. The AI layer never makes or overrides
+enforcement decisions.
 
 Modules
 
@@ -77,7 +79,70 @@ Analyze incidents and security findings and provide advisory explanations and re
 
 Complete
 
-Architecture
+## Phase 2 — Security Layers (8 integrated layers)
+
+The Phase 2 implementation adds 8 security layers that wrap and extend the original 7-module enforcement path.
+
+| Layer | Domain | Key capabilities |
+|-------|--------|-----------------|
+| 1 | Secure Development & Supply Chain | SBOM generation, dependency vulnerability scanning, secret scanning, image signing/verification, digest-based image integrity |
+| 2 | Container Security | Dockerfile validation, non-root enforcement, read-only filesystem, Linux capability validation, privilege-escalation prevention, resource limits |
+| 3 | Kubernetes Security | Namespace isolation, RBAC validation, NetworkPolicies, Pod Security Standards, security-context validation, admission policy, workload auditing |
+| 4 | Runtime Threat Detection | Falco monitoring, event normalization, MITRE ATT&CK mapping, alert deduplication, stale-event rejection, fresh-event identification |
+| 5 | Intelligent Incident Response | Alert reception, event validation, workload identity verification, risk assessment, policy evaluation, workload isolation, replacement/restore, rollout/health verification, incident recording |
+| 6 | Security Intelligence & Investigation | Incident centre, evidence collection, MITRE ATT&CK mapping, tamper-evident audit logs, threat intelligence, risk scoring, security analytics, notifications, disaster recovery |
+| 7 | Hybrid Cloud Security | S3 archival, CloudWatch logging, sync status, scheduled synchronization, retry handling, cloud health checks (fully local-first) |
+| 8 | Security Operations Dashboard | Centralized SOC interface, live backend integration, search/filter, incident details, severity indicators, analytics, notifications, reports |
+
+Architecture diagram (8-layer view):
+
+                    Secure Container Sandbox
+                             |
+                             v
+                +-----------------------------+
+                |  Security Operations Dashboard (Layer 8) |
+                +-----------------------------+
+                             |
+                             v
+                +-----------------------------+
+                |  Security Intelligence & Investigation (Layer 6) |
+                |  AI advisory, investigation, analytics, threat intel |
+                +-----------------------------+
+                             |
+                             v
+                +-----------------------------+
+                |  Intelligent Incident Response (Layer 5) |
+                |  detect -> verify -> isolate -> replace -> verify |
+                +-----------------------------+
+                             |
+                             v
+                +-----------------------------+
+                |  Runtime Threat Detection (Layer 4) |
+                |  Falco -> detector -> alerts |
+                +-----------------------------+
+                             |
+                             v
+                +-----------------------------+
+                |  Kubernetes Security (Layer 3) |
+                |  NetworkPolicies, RBAC, PSS, policy-as-code |
+                +-----------------------------+
+                             |
+                             v
+                +-----------------------------+
+                |  Container Security (Layer 2) |
+                |  Dockerfile validation, non-root, read-only FS, capabilities |
+                +-----------------------------+
+                             |
+                             v
+                +-----------------------------+
+                |  Secure Development & Supply Chain (Layer 1) |
+                |  SBOM, dependency scan, secret scan, image signing |
+                +-----------------------------+
+                             |
+                             v
+                Original 7-module enforcement path
+                (Containerization -> Vulnerability Shield -> Secure Sandbox
+                 -> Runtime Protection -> Automated Response -> Cloud -> AI)
 
                     Secure Container Sandbox
                              |
@@ -115,41 +180,51 @@ Architecture
 
 Enforcement boundary
 
-Modules 1–5 form the security enforcement path.
+Modules 1–5 form the security enforcement path (image gate, Kubernetes isolation,
+Falco detection, deterministic response).
 
-Trivy determines whether an image passes the vulnerability gate.
+New Phase 2 layers
+- Layer 1 (Supply Chain) validates build-time artifacts before deployment.
+- Layer 2 (Container Security) enforces hardening controls at runtime.
+- Layer 3 (Kubernetes Security) enforces namespace/network/RBAC/policy boundaries.
+- Layer 4 (Runtime Threat Detection) normalizes and classifies Falco events,
+  maps them to MITRE ATT&CK, and rejects stale events.
+- Layer 5 (Intelligent Incident Response) verifies identity, assesses risk,
+  applies policies, isolates workloads, replaces/repairs them, and records incidents.
+- Layer 6 (Security Intelligence & Investigation) provides investigation, analytics,
+  risk scoring, threat intelligence, notifications, audit logs, and disaster recovery.
+- Layer 7 (Hybrid Cloud) archives and mirrors logs/incidents to S3/CloudWatch
+  (optional, fully local-first).
+- Layer 8 (Security Operations Dashboard) provides the central SOC interface.
 
-Kubernetes security controls enforce workload isolation.
-
-Falco and the detector identify runtime activity.
-
-The response handler applies deterministic response policies.
-
-AI analysis does not control deployment or response.
-
-AWS is an archival/observability layer and does not make security decisions.
+AI analysis (Module 7) never makes or overrides enforcement decisions. AWS
+archival (Layer 7) never affects the security decision path.
 
 Planned Technologies
 
 Languages / Frameworks: Python, Flask, Bash, PowerShell
 
-Containerization: Docker
+Containerization: Docker, containerd
 
-Vulnerability Scanning: Trivy
+Vulnerability Scanning: Trivy, Syft, Grype
+
+Supply Chain: Cosign (optional), Gitleaks (secret detection)
 
 Orchestration: Kubernetes / Docker Desktop Kubernetes
 
 Runtime Security: Falco, modern BPF probe
 
-Security Policies: Kubernetes Pod Security Standards
+Security Policies: Kubernetes Pod Security Standards (restricted), policy-as-code
 
-Cloud: AWS S3, AWS CloudWatch Logs, AWS IAM
+Cloud: AWS S3, AWS CloudWatch Logs, AWS IAM (optional, local-first)
 
 AI: Local Ollama provider with deterministic rule-based fallback
 
-Testing: Python unittest
+Testing: Python unittest, pytest
 
 Version Control: Git / GitHub
+
+Infrastructure as Code: kubectl / YAML manifests
 
 Repository Layout
 

@@ -25,16 +25,34 @@ recommendations.
 | 4 | **Runtime Protection** | Monitor running containers and detect suspicious activity. | Complete |
 | 5 | **Automated Response** | Stop/isolate the affected container and deploy a clean replacement. | Complete |
 | 6 | **Cloud Integration (AWS archival)** | Durable S3 archival of security artifacts + CloudWatch Logs mirror, least-privilege IAM. | Complete |
+| 7 | **AI-Assisted Security Analysis** | Advisory-only analysis, incident summaries, root-cause investigation, and recommendations. | Complete |
 
 ## Planned Technologies
 
-Python • Flask • Docker • Trivy • Kubernetes • Linux • Bash • Git • GitHub • Cloud Container Registry • Runtime security tooling • AI-assisted security analysis (local model, advisory-only) • AWS (archival layer only)
+Python • Flask • Docker • Trivy • Syft • Grype • Gitleaks • Cosign • Kubernetes • Linux • Bash • Git • GitHub • Cloud Container Registry • Runtime security tooling • AI-assisted security analysis (local model, advisory-only) • AWS (archival layer only)
 
 ## Project Status
 
-- **Current phase:** Phase 7 — Hardening & Deployment (API auth, rate limiting, CORS, access logging) complete
-- **Target completion:** November 3/4, 2026
+- **Current phase:** **Phase 2 complete** — all 8 security layers implemented and integrated
+- **Target completion:** Complete — ready for final demonstration and viva
 - See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full development plan.
+
+## Platform Architecture
+
+The project delivers **8 integrated security layers** (Phase 2):
+
+| Layer | Security domain | Key features |
+|-------|-----------------|--------------|
+| **1** | Secure Development & Supply Chain | SBOM generation, dependency scanning, secret detection, image signing/verification, digest-based integrity |
+| **2** | Container Security | Dockerfile validation, non-root checks, read-only FS, capability validation, privilege-escalation prevention |
+| **3** | Kubernetes Security | Namespace isolation, RBAC validation, NetworkPolicies, Pod Security Standards, admission enforcement, security-context auditing |
+| **4** | Runtime Threat Detection | Falco monitoring, event normalization, MITRE ATT&CK mapping, stale-event rejection, alert deduplication |
+| **5** | Intelligent Incident Response | Alert reception, workload identity verification, risk assessment, workload isolation, replacement/recovery, dry-run mode |
+| **6** | Security Intelligence & Investigation | Incident centre, MITRE ATT&CK mapping, tamper-evident audit logs, threat intelligence, risk scoring, security analytics, notifications, disaster recovery |
+| **7** | Hybrid Cloud Security | S3 archival, CloudWatch logging, sync status, retry/failure handling, cloud health checks (fully local-first) |
+| **8** | Security Operations Dashboard | Full backend integration, live status, search/filter, incident details, severity indicators, analytics |
+
+The eight layers wrap the original **7-module enforcement path** (Containerization, Vulnerability Shield, Secure Sandbox, Runtime Protection, Automated Response, Cloud Integration, AI Analysis).
 
 ## Repository Layout
 
