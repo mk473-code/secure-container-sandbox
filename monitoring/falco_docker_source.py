@@ -1,7 +1,7 @@
 """Stream current Falco CRI logs over Docker, without the Kubernetes API.
 
 Discover the running Falco container through crictl, derive its log path
-from the observed namespace/pod/UID/attempt layout, and recheck every five seconds so restarts cannot silently leave
+from the observed namespace/pod/UID/attempt layout, and recheck every thirty seconds so restarts cannot silently leave
 the reader attached to an old attempt. Startup preflight failures stop with exit 78 rather than retrying forever;
 this includes a sensor that is not running yet, not only bad configuration.
 Runtime interruptions exit 1 for reconnect.
@@ -19,8 +19,9 @@ import time
 
 DOCKER = ["docker"]
 CONFIG_ERROR = 78
-RECHECK_SECONDS = 5.0
+RECHECK_SECONDS = 30.0
 COMMAND_TIMEOUT = 15
+_DISCOVERY_CONTEXT = threading.local()
 
 
 class SourceError(RuntimeError):
@@ -28,14 +29,31 @@ class SourceError(RuntimeError):
 
 
 def docker_read(node, *args):
+    proc = None
     try:
-        result = subprocess.run(DOCKER + ["exec", node, *args],
-                                capture_output=True, text=True,
-                                timeout=COMMAND_TIMEOUT, check=True)
-    except (OSError, subprocess.SubprocessError) as exc:
-        detail = getattr(exc, "stderr", None) or str(exc)
-        raise SourceError(str(detail)[-4096:]) from exc
-    return result.stdout
+        proc = subprocess.Popen(DOCKER + ["exec", node, *args],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True)
+        deadline = time.monotonic() + COMMAND_TIMEOUT
+        while True:
+            cancelled = getattr(_DISCOVERY_CONTEXT, "cancel", None)
+            if cancelled is not None and cancelled.is_set():
+                raise SourceError("discovery cancelled")
+            try:
+                out, err = proc.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    raise SourceError("Docker discovery command timed out after 15s")
+        if proc.returncode:
+            raise SourceError(err[-4096:] or f"Docker command exited {proc.returncode}")
+        return out
+    except OSError as exc:
+        raise SourceError(str(exc)) from exc
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.communicate(timeout=2)
 
 
 def discover(node, namespace="monitoring", pod_prefix="falco-"):
@@ -119,8 +137,21 @@ class Tail:
 def stream(node, current, namespace="monitoring", pod_prefix="falco-",
            should_stop=lambda: False, recheck_seconds=RECHECK_SECONDS):
     tail = Tail(node, current[1], replay=True)
+    checks = queue.Queue(maxsize=1)
+    checking = None
     deadline = time.monotonic() + recheck_seconds
+    failures = 0
+    cancel_discovery = threading.Event()
     dropped = 0
+
+    def check_current():
+        _DISCOVERY_CONTEXT.cancel = cancel_discovery
+        try:
+            result = (discover(node, namespace, pod_prefix), None)
+        except (SourceError, OSError) as exc:
+            result = (None, str(exc))
+        checks.put_nowait(result)
+
     try:
         while not should_stop():
             try:
@@ -136,17 +167,41 @@ def stream(node, current, namespace="monitoring", pod_prefix="falco-",
                     dropped += 1
                     print(f"falco_docker_source: dropped {dropped} CRI partial record(s)",
                           file=sys.stderr, flush=True)
-            if time.monotonic() >= deadline:
-                selected = discover(node, namespace, pod_prefix)
-                if selected != current:
-                    tail.close()
-                    tail = Tail(node, selected[1], replay=True)
-                    current = selected
-                    print("falco_docker_source: switched to current Falco log " + current[1],
-                          file=sys.stderr, flush=True)
-                deadline = time.monotonic() + recheck_seconds
+            try:
+                selected, error = checks.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                checking = None
+                if error is not None:
+                    failures += 1
+                    delay = min(recheck_seconds * (2 ** min(failures, 4)), 300)
+                    print("falco_docker_source: DEGRADED discovery unavailable; "
+                          "keeping selected log, current attempt unverified; "
+                          f"retry in {delay:g}s: {error}", file=sys.stderr, flush=True)
+                else:
+                    if selected != current:
+                        replacement = Tail(node, selected[1], replay=True)
+                        tail.close()
+                        tail = replacement
+                        current = selected
+                        print("falco_docker_source: switched to current Falco log " + current[1],
+                              file=sys.stderr, flush=True)
+                    if failures:
+                        print("falco_docker_source: discovery recovered "
+                              "(event flow still requires real-event verification)",
+                              file=sys.stderr, flush=True)
+                    failures = 0
+                    delay = recheck_seconds
+                deadline = time.monotonic() + delay
+            if checking is None and time.monotonic() >= deadline:
+                checking = threading.Thread(target=check_current, daemon=True)
+                checking.start()
     finally:
+        cancel_discovery.set()
         tail.close()
+        if checking is not None:
+            checking.join(timeout=3)
     return 0
 
 
