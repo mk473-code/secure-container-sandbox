@@ -1183,6 +1183,113 @@ def apply_cors(response):
     return response
 
 
+# ---------------------------------------------------------------------------
+# Phase 2 - Supply-chain, K8s policy, and audit endpoints
+# ---------------------------------------------------------------------------
+
+from supply_chain.sbom import generate_sbom, load_sbom, DEFAULT_OUTPUT as SBOM_OUTPUT
+from supply_chain.dependency_scan import scan_dependencies, save_report as save_dep_report, DEFAULT_OUTPUT as DEP_OUTPUT
+from supply_chain.secret_scan import scan_repository, save_report as save_secret_report, DEFAULT_OUTPUT as SECRET_OUTPUT
+from supply_chain.image_integrity import check_image_security, save_report as save_integrity_report, DEFAULT_OUTPUT as INTEGRITY_OUTPUT
+from security.k8s_policy import validate_all, save_report as save_k8s_report, DEFAULT_OUTPUT as K8S_OUTPUT
+from audit.tamper_evident import get_audit_summary, verify_audit_chain, DEFAULT_AUDIT_LOG
+
+
+@api_bp.get("/api/sbom")
+def api_sbom():
+    """Return the latest SBOM, generating it if missing."""
+    sbom = load_sbom(SBOM_OUTPUT)
+    if sbom is None:
+        sbom = generate_sbom(SBOM_OUTPUT)
+    return jsonify({"ok": True, "sbom": sbom})
+
+
+@api_bp.get("/api/dependency-scan")
+def api_dependency_scan():
+    """Return the latest dependency scan report, generating it if missing."""
+    import json
+    from pathlib import Path
+    report_path = DEP_OUTPUT
+    if not report_path.exists():
+        report = scan_dependencies()
+        save_dep_report(report, report_path)
+    else:
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            report = scan_dependencies()
+            save_dep_report(report, report_path)
+    return jsonify({"ok": True, "report": report})
+
+
+@api_bp.get("/api/secret-scan")
+def api_secret_scan():
+    """Return the latest secret scan report."""
+    import json
+    from pathlib import Path
+    report_path = SECRET_OUTPUT
+    if not report_path.exists():
+        report = scan_repository()
+        save_secret_report(report, report_path)
+    else:
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            report = scan_repository()
+            save_secret_report(report, report_path)
+    return jsonify({"ok": True, "report": report})
+
+
+@api_bp.get("/api/image-integrity")
+def api_image_integrity():
+    """Return the latest image integrity report."""
+    import json
+    from pathlib import Path
+    report_path = INTEGRITY_OUTPUT
+    if not report_path.exists():
+        report = check_image_security("secure-container-sandbox:v5")
+        save_integrity_report(report, report_path)
+    else:
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            report = check_image_security("secure-container-sandbox:v5")
+            save_integrity_report(report, report_path)
+    return jsonify({"ok": True, "report": report})
+
+
+@api_bp.get("/api/k8s-policy")
+def api_k8s_policy():
+    """Return the latest K8s policy validation report."""
+    import json
+    from pathlib import Path
+    report_path = K8S_OUTPUT
+    if not report_path.exists():
+        report = validate_all()
+        save_k8s_report(report, report_path)
+    else:
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            report = validate_all()
+            save_k8s_report(report, report_path)
+    return jsonify({"ok": True, "report": report})
+
+
+@api_bp.get("/api/audit/summary")
+def api_audit_summary():
+    """Return the tamper-evident audit log summary."""
+    summary = get_audit_summary()
+    return jsonify({"ok": True, "audit": summary})
+
+
+@api_bp.get("/api/audit/verify")
+def api_audit_verify():
+    """Verify the tamper-evident audit chain integrity."""
+    result = verify_audit_chain()
+    return jsonify({"ok": True, "verification": result})
+
+
 def register_api(app):
     """Register the read-only API blueprint on the given Flask app."""
     app.register_blueprint(api_bp)

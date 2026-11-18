@@ -705,7 +705,131 @@ function render() {
     renderAI();
     renderAWS();
     renderKPIs();
+    renderSBOM();
+    renderK8sPolicy();
+    renderIncidentsPanel();
+    renderInvestigation();
+    renderAnalytics();
+    renderAudit();
 }
+/* ------------------------------------------------------------------ */
+/*  Phase 2 render functions                                          */
+/* ------------------------------------------------------------------ */
+
+function renderSBOM() {
+    var rep = data.sbom;
+    if (!rep || !rep.ok) {
+        setText("sbom-status", "Not available");
+        return;
+    }
+    var sbom = rep.sbom || {};
+    setHTML("sbom-data",
+        "Components: " + esc(sbom.component_count || 0) + "\n" +
+        "Generated: " + esc(sbom.generated || "unknown") + "\n" +
+        "Type: " + esc(sbom.sbom_type || "SPDX-like"));
+    setText("sbom-status", sbom.component_count > 0 ? "Ready" : "Empty");
+}
+
+function renderK8sPolicy() {
+    var rep = data.k8sPolicy;
+    if (!rep || !rep.ok) {
+        setText("k8s-policy-status", "Not available");
+        return;
+    }
+    var report = rep.report || {};
+    setHTML("k8s-policy-data",
+        "Manifests validated: " + esc(report.manifests_validated || 0) + "\n" +
+        "All passed: " + esc(report.all_passed ? "Yes" : "No"));
+    setText("k8s-policy-status", report.all_passed ? "Compliant" : "Non-compliant");
+}
+
+function renderIncidentsPanel() {
+    var rep = data.incidents;
+    var listEl = document.getElementById("incidents-list");
+    if (!rep || !listEl) return;
+    var incidents = rep.incidents || [];
+    if (incidents.length === 0) {
+        listEl.innerHTML = "<p>No incidents recorded.</p>";
+        return;
+    }
+    var html = "";
+    for (var i = 0; i < incidents.length && i < 10; i++) {
+        var inc = incidents[i];
+        html += "<div class=\"incident-item\">";
+        html += "<strong>" + esc(inc.event_rule || inc.rule || "Unknown") + "</strong> ";
+        html += "<span class=\"pill " + severityState(inc.severity || inc.severity) + "\">" + esc(inc.severity || inc.severity) + "</span> ";
+        html += esc(inc.result || inc.result || "") + " ";
+        html += formatTime(inc.time || inc.time);
+        html += "</div>";
+    }
+    listEl.innerHTML = html;
+}
+
+function renderInvestigation() {
+    var det = data.detections || [];
+    var tactics = {};
+    for (var i = 0; i < det.length; i++) {
+        var t = det[i].mitre_tactic;
+        if (t) { tactics[t] = (tactics[t] || 0) + 1; }
+    }
+    var mitreEl = document.getElementById("mitre-coverage");
+    if (mitreEl) {
+        var html = Object.keys(tactics).length > 0
+            ? Object.keys(tactics).map(function (k) { return k + ": " + tactics[k]; }).join("<br>")
+            : "No runtime detections yet.";
+        mitreEl.innerHTML = html;
+        setText("mitre-coverage" && "mitre-coverage", "");
+    }
+    var riskEl = document.getElementById("risk-indicators");
+    if (riskEl) {
+        var crit = 0, warn = 0;
+        for (var i = 0; i < det.length; i++) {
+            var s = String(det[i].severity || "").toUpperCase();
+            if (s === "CRITICAL") crit++;
+            else if (s === "WARNING") warn++;
+        }
+        riskEl.innerHTML = "Critical: " + crit + "<br>Warning: " + warn;
+    }
+}
+
+function renderAnalytics() {
+    var det = data.detections || [];
+    var bySev = {CRITICAL: 0, HIGH: 0, WARNING: 0, INFO: 0};
+    for (var i = 0; i < det.length; i++) {
+        var s = String(det[i].severity || "INFO").toUpperCase();
+        if (bySev[s] !== undefined) bySev[s]++;
+    }
+    var sevEl = document.getElementById("severity-distribution");
+    if (sevEl) {
+        sevEl.innerHTML = "CRITICAL: " + bySev.CRITICAL + "<br>" +
+                          "HIGH: " + bySev.HIGH + "<br>" +
+                          "WARNING: " + bySev.WARNING + "<br>" +
+                          "INFO: " + bySev.INFO;
+    }
+    var trendEl = document.getElementById("detection-trends");
+    if (trendEl) {
+        trendEl.innerHTML = "Total detections: " + det.length;
+    }
+}
+
+function renderAudit() {
+    var summary = data.auditSummary;
+    var verify = data.auditVerify;
+    var sumEl = document.getElementById("audit-summary");
+    var verEl = document.getElementById("audit-verify-status");
+    if (sumEl && summary && summary.ok) {
+        var a = summary.audit || {};
+        sumEl.innerHTML = "Records: " + esc(a.record_count || 0) + "<br>" +
+                          "Chain valid: " + esc(a.chain_valid ? "Yes" : "No");
+    }
+    if (verEl && verify && verify.ok) {
+        var v = verify.verification || {};
+        verEl.innerHTML = esc(v.valid ? "Chain intact" : "Chain broken") +
+                          " (" + esc(v.record_count || 0) + " records)";
+        verEl.className = v.valid ? "status-on" : "status-off";
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /*  Refresh — fetches all read-only endpoints once                    */
 /* ------------------------------------------------------------------ */
@@ -749,7 +873,17 @@ function refreshAll() {
     fetchEndpoint("/api/ai/analysis", "aiAnalysis");
     fetchEndpoint("/api/ai/reports", "aiReports");
 
-    Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]).then(function () {
+    /* Phase 2 endpoints */
+    fetchEndpoint("/api/sbom", "sbom");
+    fetchEndpoint("/api/dependency-scan", "depScan");
+    fetchEndpoint("/api/secret-scan", "secretScan");
+    fetchEndpoint("/api/image-integrity", "imageIntegrity");
+    fetchEndpoint("/api/k8s-policy", "k8sPolicy");
+    fetchEndpoint("/api/audit/summary", "auditSummary");
+    fetchEndpoint("/api/audit/verify", "auditVerify");
+
+    Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+                        11, 12, 13, 14, 15, 16, 17]).then(function () {
         refreshInFlight = false;
         enableRefresh();
         render();

@@ -21,10 +21,16 @@
         <nav id="nav-links" class="nav-links" aria-label="Primary">
             <a href="#overview">Dashboard</a>
             <a href="#modules">Modules</a>
+            <a href="#supply-chain">Supply Chain</a>
+            <a href="#k8s-security">K8s Security</a>
             <a href="#livetest">Live Test</a>
             <a href="#monitoring">Monitoring</a>
+            <a href="#incidents">Incidents</a>
+            <a href="#investigation">Investigation</a>
             <a href="#cloud">Cloud</a>
             <a href="#ai">AI</a>
+            <a href="#analytics">Analytics</a>
+            <a href="#audit">Audit</a>
             <a href="#evidence">Evidence</a>
         </nav>
         <div id="conn-indicator" class="conn-indicator">
@@ -222,6 +228,127 @@
             <h2>AI Security Analysis <span class="advisory-tag">Advisory / Analysis</span></h2>
             <p class="section-sub">Module 7 &mdash; real analysis records. The AI layer is advisory only: it never performs automated enforcement. A "rule-based" model tag indicates honest degraded (non-LLM) analysis.</p>
         </div>
+<!-- ============ SUPPLY CHAIN ============ -->
+    <section id="supply-chain" class="section">
+        <div class="section-header">
+            <h2>Supply Chain Security</h2>
+            <p class="section-sub">SBOM, dependency scanning, secret detection, image integrity</p>
+        </div>
+        <div class="grid grid-2">
+            <div class="card">
+                <h3>SBOM (Software Bill of Materials)</h3>
+                <div id="sbom-status" class="status-pending">Loading&hellip;</div>
+                <pre id="sbom-data" class="code-block"></pre>
+                <a class="text-link" href="/api/sbom" target="_blank" rel="noopener noreferrer">API: /api/sbom &rarr;</a>
+            </div>
+            <div class="card">
+                <h3>Dependency Scan</h3>
+                <div id="dep-scan-status" class="status-pending">Loading&hellip;</div>
+                <pre id="dep-scan-data" class="code-block"></pre>
+                <a class="text-link" href="/api/dependency-scan" target="_blank" rel="noopener noreferrer">API: /api/dependency-scan &rarr;</a>
+            </div>
+            <div class="card">
+                <h3>Secret Detection</h3>
+                <div id="secret-scan-status" class="status-pending">Loading&hellip;</div>
+                <pre id="secret-scan-data" class="code-block"></pre>
+                <a class="text-link" href="/api/secret-scan" target="_blank" rel="noopener noreferrer">API: /api/secret-scan &rarr;</a>
+            </div>
+            <div class="card">
+                <h3>Image Integrity</h3>
+                <div id="image-integrity-status" class="status-pending">Loading&hellip;</div>
+                <pre id="image-integrity-data" class="code-block"></pre>
+                <a class="text-link" href="/api/image-integrity" target="_blank" rel="noopener noreferrer">API: /api/image-integrity &rarr;</a>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ K8S SECURITY ============ -->
+    <section id="k8s-security" class="section">
+        <div class="section-header">
+            <h2>Kubernetes Security</h2>
+            <p class="section-sub">Pod Security Standards, RBAC, NetworkPolicy validation</p>
+        </div>
+        <div class="grid grid-2">
+            <div class="card">
+                <h3>Policy Validation</h3>
+                <div id="k8s-policy-status" class="status-pending">Loading&hellip;</div>
+                <pre id="k8s-policy-data" class="code-block"></pre>
+                <a class="text-link" href="/api/k8s-policy" target="_blank" rel="noopener noreferrer">API: /api/k8s-policy &rarr;</a>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ INCIDENTS ============ -->
+    <section id="incidents" class="section">
+        <div class="section-header">
+            <h2>Incident Management</h2>
+            <p class="section-sub">Live incident records from automated response</p>
+        </div>
+        <div class="card">
+            <h3>Recent Incidents</h3>
+            <div id="incidents-list" class="incident-list">Loading&hellip;</div>
+            <a class="text-link" href="/api/incidents" target="_blank" rel="noopener noreferrer">API: /api/incidents &rarr;</a>
+        </div>
+    </section>
+
+    <!-- ============ INVESTIGATION ============ -->
+    <section id="investigation" class="section">
+        <div class="section-header">
+            <h2>Incident Investigation Centre</h2>
+            <p class="section-sub">Correlate detections, responses, and audit records</p>
+        </div>
+        <div class="grid grid-2">
+            <div class="card">
+                <h3>MITRE ATT&CK Coverage</h3>
+                <div id="mitre-coverage" class="status-pending">Loading&hellip;</div>
+                <p class="ev-note">Detections mapped to MITRE ATT&CK tactics and techniques.</p>
+            </div>
+            <div class="card">
+                <h3>Risk Indicators</h3>
+                <div id="risk-indicators" class="status-pending">Loading&hellip;</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ ANALYTICS ============ -->
+    <section id="analytics" class="section">
+        <div class="section-header">
+            <h2>Security Analytics</h2>
+            <p class="section-sub">Detection trends, severity distribution, response metrics</p>
+        </div>
+        <div class="grid grid-2">
+            <div class="card">
+                <h3>Detection Trends</h3>
+                <div id="detection-trends" class="status-pending">Loading&hellip;</div>
+            </div>
+            <div class="card">
+                <h3>Severity Distribution</h3>
+                <div id="severity-distribution" class="status-pending">Loading&hellip;</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ AUDIT ============ -->
+    <section id="audit" class="section">
+        <div class="section-header">
+            <h2>Tamper-Evident Audit Trail</h2>
+            <p class="section-sub">Hash-chained audit records with integrity verification</p>
+        </div>
+        <div class="grid grid-2">
+            <div class="card">
+                <h3>Chain Verification</h3>
+                <div id="audit-verify-status" class="status-pending">Loading&hellip;</div>
+                <a class="text-link" href="/api/audit/verify" target="_blank" rel="noopener noreferrer">API: /api/audit/verify &rarr;</a>
+            </div>
+            <div class="card">
+                <h3>Audit Summary</h3>
+                <div id="audit-summary" class="status-pending">Loading&hellip;</div>
+                <a class="text-link" href="/api/audit/summary" target="_blank" rel="noopener noreferrer">API: /api/audit/summary &rarr;</a>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ EVIDENCE / AUDIT ============ -->
         <div class="card panel">
             <div id="ai-analysis" class="state-area">
                 <span class="state-banner unavailable">No data loaded yet.</span>
