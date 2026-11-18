@@ -1,0 +1,120 @@
+"""Synthetic tests of diagnostic safety/restore, not live cluster evidence."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+import yaml
+
+spec = importlib.util.spec_from_file_location("falco_diag", Path(__file__).resolve().parents[1] / "scripts" / "falco-metrics-diagnostic.py")
+diag = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(diag)
+
+ORIGINAL = "priority: warning\njson_output: true\nwebserver:\n  enabled: true\n  listen_port: 8765\n  prometheus_metrics_enabled: false\nmetrics:\n  enabled: false\nrules_files: [/etc/falco/rules.d]\n"
+BEFORE = {"falco-test": {"ready": True, "instance_id": "a", "applied_generation": 1}}
+
+
+class DiagnosticTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.backup = Path(self.tmp.name) / "configmaps.json"
+        self.backup.write_text(json.dumps({"items": [
+            {"kind": "ConfigMap", "metadata": {"name": "falco", "namespace": "monitoring"}, "data": {"falco.yaml": ORIGINAL}},
+            {"kind": "ConfigMap", "metadata": {"name": "falco-rules", "namespace": "monitoring"}, "data": {"sandbox-rules.yaml": "synthetic rules"}}]}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_instrument_changes_only_metrics_and_endpoint(self):
+        after = yaml.safe_load(diag.instrument(ORIGINAL))
+        old = yaml.safe_load(ORIGINAL)
+        self.assertEqual(after["priority"], "warning")
+        self.assertEqual(after["rules_files"], old["rules_files"])
+        self.assertFalse(after["metrics"]["output_rule"])
+        self.assertEqual(after["metrics"]["output_file"], "")
+        self.assertTrue(after["metrics"]["kernel_event_counters_enabled"])
+        for key in ("metrics", "webserver"):
+            after.pop(key)
+            old.pop(key)
+        self.assertEqual(after, old)
+
+    def test_invalid_backup_or_disabled_watcher_refuses(self):
+        self.backup.write_text('{}')
+        with self.assertRaises(ValueError):
+            diag.load_backup(self.backup)
+        with self.assertRaises(ValueError):
+            diag.instrument(ORIGINAL + "watch_config_files: false\n")
+
+    def test_patch_optimistic_tests_and_stdin(self):
+        config = {"metadata": {"resourceVersion": "7"}, "data": {"falco.yaml": ORIGINAL}}
+        changed = diag.instrument(ORIGINAL)
+        after = {"data": {"falco.yaml": changed}}
+        with mock.patch.object(diag, "get_config", side_effect=[config, after]), mock.patch.object(diag, "query") as query:
+            diag.replace_config(ORIGINAL, changed)
+        patch = json.loads(query.call_args.kwargs["payload"])
+        self.assertEqual(patch[0]["op"], "test")
+        self.assertEqual(patch[1]["value"], ORIGINAL)
+        self.assertEqual(patch[2]["path"], "/data/falco.yaml")
+        self.assertIn("-i", diag.BASE)
+
+    def test_concurrent_edit_no_write(self):
+        with mock.patch.object(diag, "get_config", return_value={"data": {"falco.yaml": "other"}}), mock.patch.object(diag, "query") as query:
+            with self.assertRaisesRegex(RuntimeError, "concurrently"):
+                diag.replace_config(ORIGINAL, "new")
+            query.assert_not_called()
+
+    def test_existing_journal_never_overwritten(self):
+        journal = self.backup.with_name("metrics-diagnostic-journal.json")
+        journal.write_text("preserve")
+        with mock.patch.object(diag, "get_config", return_value={"data": {"falco.yaml": ORIGINAL}}), mock.patch.object(diag, "pod_status", return_value=BEFORE), mock.patch.object(diag, "replace_config") as replace:
+            with self.assertRaises(FileExistsError):
+                diag.run(self.backup, 10)
+            replace.assert_not_called()
+        self.assertEqual(journal.read_text(), "preserve")
+
+    def test_failure_after_mutation_calls_restore_and_preserves_backup(self):
+        raw = self.backup.read_bytes()
+        with mock.patch.object(diag, "get_config", return_value={"data": {"falco.yaml": ORIGINAL}}), mock.patch.object(diag, "pod_status", return_value=BEFORE), mock.patch.object(diag, "replace_config"), mock.patch.object(diag, "wait_reload", side_effect=RuntimeError("reload failed")), mock.patch.object(diag, "restore") as restore:
+            with self.assertRaisesRegex(RuntimeError, "reload failed"):
+                diag.run(self.backup, 10)
+            restore.assert_called_once()
+        self.assertEqual(self.backup.read_bytes(), raw)
+        state = json.loads(self.backup.with_name("metrics-diagnostic-journal.json").read_text())
+        self.assertEqual(state["original"], ORIGINAL)
+
+    def test_restore_exact_yaml_and_refuses_changed_backup(self):
+        original, digest = diag.load_backup(self.backup)
+        changed = diag.instrument(original)
+        journal_path = self.backup.with_name("metrics-diagnostic-journal.json")
+        journal_path.write_text(json.dumps({"backup": str(self.backup), "backup_sha256": digest,
+            "original": original, "instrumented": changed, "before_apply": BEFORE}))
+        with mock.patch.object(diag, "get_config", return_value={"data": {"falco.yaml": changed}}), mock.patch.object(diag, "pod_status", return_value=BEFORE), mock.patch.object(diag, "replace_config") as replace, mock.patch.object(diag, "wait_reload") as wait:
+            diag.restore(journal_path)
+            replace.assert_called_once_with(changed, original)
+            wait.assert_called_once_with(BEFORE)
+        self.assertTrue(json.loads(journal_path.read_text())["restored"])
+        self.backup.write_text(self.backup.read_text() + " ")
+        with self.assertRaisesRegex(RuntimeError, "backup changed"):
+            diag.restore(journal_path)
+
+    def test_unreachable_sensor_does_not_block_restore_write(self):
+        original, digest = diag.load_backup(self.backup)
+        changed = diag.instrument(original)
+        journal_path = self.backup.with_name("metrics-diagnostic-journal.json")
+        journal_path.write_text(json.dumps({"backup": str(self.backup), "backup_sha256": digest,
+            "original": original, "instrumented": changed, "before_apply": BEFORE}))
+        with mock.patch.object(diag, "get_config", return_value={"data": {"falco.yaml": changed}}), mock.patch.object(diag, "pod_status", side_effect=RuntimeError("sensor unavailable")), mock.patch.object(diag, "replace_config") as replace, mock.patch.object(diag, "wait_reload"):
+            diag.restore(journal_path)
+            replace.assert_called_once_with(changed, original)
+
+    def test_readiness_requires_new_applied_generation(self):
+        unchanged = BEFORE
+        applied = {"falco-test": {"ready": True, "instance_id": "a", "applied_generation": 2}}
+        with mock.patch.object(diag, "pod_status", side_effect=[unchanged, applied]), mock.patch.object(diag.time, "sleep") as sleep:
+            self.assertEqual(diag.wait_reload(BEFORE), applied)
+            sleep.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()
