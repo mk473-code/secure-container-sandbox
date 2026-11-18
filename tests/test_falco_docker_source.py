@@ -58,14 +58,22 @@ class DiscoveryTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(src.SourceError):
                 self.run_discovery([container(**change)])
 
-    def test_docker_read_timeout_and_no_shell(self):
-        import subprocess
-        with mock.patch.object(src.subprocess, "run", side_effect=subprocess.TimeoutExpired("docker", 15)) as run:
-            with self.assertRaises(src.SourceError):
-                src.docker_read("node", "crictl", "ps")
-            self.assertEqual(run.call_args.args[0], ["docker", "exec", "node", "crictl", "ps"])
-            self.assertEqual(run.call_args.kwargs["timeout"], 15)
-            self.assertNotIn("shell", run.call_args.kwargs)
+    def test_docker_read_cancel_kills_child(self):
+        cancel = threading.Event()
+        cancel.set()
+        src._DISCOVERY_CONTEXT.cancel = cancel
+        proc = mock.Mock()
+        proc.poll.return_value = None
+        with mock.patch.object(src.subprocess, "Popen", return_value=proc) as popen:
+            try:
+                with self.assertRaisesRegex(src.SourceError, "cancelled"):
+                    src.docker_read("node", "crictl", "ps")
+                proc.kill.assert_called_once()
+                proc.communicate.assert_called_once_with(timeout=2)
+                self.assertEqual(popen.call_args.args[0], ["docker", "exec", "node", "crictl", "ps"])
+                self.assertNotIn("shell", popen.call_args.kwargs)
+            finally:
+                del src._DISCOVERY_CONTEXT.cancel
 
     def test_setup_failure_is_fatal78(self):
         with mock.patch.object(src, "discover", side_effect=src.SourceError("missing")), \
@@ -97,6 +105,8 @@ if path.endswith('dead.log'):
     sys.exit(7)
 if path.endswith('4.log'):
     print('ts stdout F {"rule":"first"}',flush=True)
+    time.sleep(0.3)
+    print('ts stdout F {"rule":"later"}',flush=True)
 else:
     if args[6] != '+1':
         sys.exit(11)
@@ -149,10 +159,48 @@ time.sleep(30)
         with self.assertRaisesRegex(src.SourceError, 'code 7'):
             src.stream("worker", (CID, PATH.replace("4.log", "dead.log")), recheck_seconds=60)
 
-    def test_runtime_discovery_failure_closes_old_stream(self):
-        with mock.patch.object(src, "discover", side_effect=src.SourceError("restart gap")), \
-                redirect_stdout(io.StringIO()), self.assertRaisesRegex(src.SourceError, "restart gap"):
-            src.stream("worker", (CID, PATH), recheck_seconds=0.01)
+    def test_runtime_discovery_failure_keeps_tail_and_reports_degraded(self):
+        stop = threading.Event()
+        timer = threading.Timer(0.8, stop.set)
+        timer.start()
+        sink = io.StringIO()
+        try:
+            with mock.patch.object(src, "discover", side_effect=src.SourceError("runtime timeout")), \
+                    redirect_stdout(sink), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(src.stream("worker", (CID, PATH),
+                    should_stop=stop.is_set, recheck_seconds=0.1), 0)
+            self.assertIn("first", sink.getvalue())
+            self.assertIn("DEGRADED", err.getvalue())
+            self.assertIn("current attempt unverified", err.getvalue())
+        finally:
+            timer.cancel()
+
+    def test_slow_rediscovery_does_not_block_event_delivery(self):
+        stop = threading.Event()
+        waiting = threading.Event()
+        release = threading.Event()
+        timer = threading.Timer(5, stop.set)
+        timer.start()
+        def slow_discover(*_):
+            waiting.set()
+            release.wait(3)
+            return (CID, PATH)
+        class Sink(io.StringIO):
+            def write(self, value):
+                out = super().write(value)
+                if "later" in value:
+                    stop.set()
+                return out
+        sink = Sink()
+        try:
+            with mock.patch.object(src, "discover", side_effect=slow_discover), \
+                    redirect_stdout(sink), redirect_stderr(io.StringIO()):
+                src.stream("worker", (CID, PATH), should_stop=stop.is_set, recheck_seconds=0)
+            self.assertIn("later", sink.getvalue())
+            self.assertTrue(waiting.is_set())
+        finally:
+            release.set()
+            timer.cancel()
 
 
 if __name__ == "__main__":
