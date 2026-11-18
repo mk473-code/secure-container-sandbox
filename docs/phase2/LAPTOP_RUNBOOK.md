@@ -64,6 +64,19 @@ plans responses but does NOT touch the cluster while --dry-run is set.
 python -m monitoring.collector --dry-run --follow --source-cmd "kubectl --context kind-scs logs -n monitoring -l app.kubernetes.io/name=falco -f --since=1s"
 ```
 
+If the Kubernetes API stream keeps failing (for example `http2: client
+connection lost` or `TLS handshake timeout` through Docker Desktop's
+port-forward), bypass the API transport and read the Falco container
+logs straight off the node through Docker instead (replace the node name
+with the one running the sandbox workload):
+
+```bash
+python -m monitoring.collector --dry-run --follow --source-cmd "python -m monitoring.falco_docker_source --node scs-worker"
+```
+
+Both sources deliver the same real Falco JSON; the Docker route changes
+nothing on the cluster and is not a synthetic substitute.
+
 Use `--follow`, not a plain pipe: only an explicitly configured source
 counts as a configured Falco collection path, so the dashboard's live
 feed reports `live`. A one-shot `kubectl logs ... | collector` pipe is
@@ -188,5 +201,6 @@ python -m ai.analysis
   detection still records the event observationally.
 - Restore state: `bash scripts/restore-state.sh backups/<archive>.tar.gz --dry-run`
   to preview, then with `--force` if you accept overwriting live state.
+
 
 
