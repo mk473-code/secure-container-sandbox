@@ -36,13 +36,16 @@ end to end.
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import json
 import os
+import queue
 import shlex
 import signal
 import subprocess
 import sys
 import time
+import threading
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +63,12 @@ DEFAULT_SOURCE_CMD = ("kubectl logs -n monitoring "
                       "-l app.kubernetes.io/name=falco -f --since=1s")
 DEFAULT_BACKOFF_INITIAL_SECONDS = 1.0
 DEFAULT_BACKOFF_MAX_SECONDS = 60.0
+SOURCE_CONFIG_ERROR = 78
+
+
+class SourceConfigurationError(RuntimeError):
+    """Source exited with EX_CONFIG: retrying cannot repair its setup."""
+
 
 
 def default_watermark_path(alert_log: Path) -> Path:
@@ -253,6 +262,14 @@ def follow(stream_factory, *, max_reconnects=0,
         try:
             stats = collect(stream_factory(), should_stop=should_stop,
                             **collect_kwargs)
+        except SourceConfigurationError as exc:
+            if heartbeat_path:
+                write_heartbeat(
+                    heartbeat_path, source_state="failed",
+                    source_error=str(exc),
+                    collection_configured=collect_kwargs.get(
+                        "collection_configured", False))
+            raise
         except Exception as exc:  # stream/source failed mid-run
             last_error = str(exc)
             if on_reconnect is not None:
@@ -290,26 +307,93 @@ def follow(stream_factory, *, max_reconnects=0,
 
 
 def _checked_lines(proc, should_stop=None):
-    """Yield a source process's stdout lines; raise on abnormal exit.
+    """Drain source stderr concurrently, retaining only its last 16 KiB.
 
-    A source that dies immediately (bad flags, wrong container, RBAC)
-    must surface its own stderr - silently treating it as a stream end
-    makes the collector retry forever with no diagnosable message.
+    Waiting for stdout EOF before reading stderr deadlocks when a noisy
+    source fills its stderr pipe. Diagnostics are forwarded immediately
+    in bounded chunks; the tail is also included in an exit error.
     """
     assert proc.stdout is not None
-    for line in proc.stdout:
-        yield line
-    rc = proc.wait()
-    if rc != 0 and not (should_stop is not None and should_stop()):
-        err = ""
+    stderr_tail = deque(maxlen=16384)
+
+    def drain_stderr():
+        if proc.stderr is None:
+            return
+        chunk = []
+        while True:
+            char = proc.stderr.read(1)
+            if not char:
+                break
+            stderr_tail.append(char)
+            chunk.append(char)
+            if char == "\n" or len(chunk) >= 1024:
+                print("[source] " + "".join(chunk).rstrip("\n"),
+                      file=sys.stderr, flush=True)
+                chunk = []
+        if chunk:
+            print("[source] " + "".join(chunk), file=sys.stderr, flush=True)
+
+    lines = queue.Queue(maxsize=256)
+    finished = object()
+    closing = threading.Event()
+
+    def read_stdout():
+        def enqueue(value):
+            while not closing.is_set():
+                try:
+                    lines.put(value, timeout=0.2)
+                    return
+                except queue.Full:
+                    pass
+        try:
+            for line in proc.stdout:
+                if closing.is_set():
+                    break
+                enqueue(line)
+        finally:
+            enqueue(finished)
+
+    reader = threading.Thread(target=drain_stderr, daemon=True)
+    stdout_reader = threading.Thread(target=read_stdout, daemon=True)
+    reader.start()
+    stdout_reader.start()
+    try:
+        while True:
+            if should_stop is not None and should_stop():
+                return
+            try:
+                line = lines.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if line is finished:
+                break
+            yield line
+        rc = proc.wait()
+        reader.join(timeout=2)
+        if rc != 0 and not (should_stop is not None and should_stop()):
+            err = "".join(stderr_tail).strip()
+            error_type = (SourceConfigurationError if rc == SOURCE_CONFIG_ERROR
+                          else RuntimeError)
+            raise error_type(
+                f"source exited with code {rc}: {err or 'no stderr'}")
+    finally:
+        closing.set()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+        reader.join(timeout=2)
+        stdout_reader.join(timeout=2)
+        proc.stdout.close()
         if proc.stderr is not None:
-            err = proc.stderr.read().strip()
-        raise RuntimeError(
-            f"source exited with code {rc}: {err or 'no stderr'}")
+            proc.stderr.close()
 
 
 def _popen_stream(cmd: str, should_stop=None):
-    """Return (line iterable, process) for a shell command."""
+    """Return (line iterable, process) for a command (no shell)."""
     proc = subprocess.Popen(shlex.split(cmd), stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True)
     return _checked_lines(proc, should_stop), proc
@@ -397,8 +481,15 @@ def main(argv: list[str] | None = None) -> int:
                                        lambda: stopped["flag"])
             return out
 
-        stats = follow(factory, max_reconnects=args.max_reconnects,
-                       on_reconnect=note_reconnect, **kwargs)
+        try:
+            stats = follow(factory, alert_log=args.alert_log,
+                           incident_log=args.incident_log,
+                           max_reconnects=args.max_reconnects,
+                           on_reconnect=note_reconnect, **kwargs)
+        except SourceConfigurationError as exc:
+            print(f"[collector] source configuration error (not retrying): "
+                  f"{exc}", file=sys.stderr)
+            return SOURCE_CONFIG_ERROR
     else:
         stats = collect(sys.stdin, args.alert_log, args.incident_log,
                         **kwargs)
@@ -412,4 +503,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
