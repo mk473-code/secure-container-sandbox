@@ -76,8 +76,12 @@ python -m monitoring.collector --dry-run --follow --source-cmd "python -m monito
 
 The Docker source selects exactly one running `falco` container in the
 requested namespace using node-local CRI metadata, derives the current
-pod UID/attempt log path and checks readability. It rechecks every five
-seconds and switches when the running container changes. It replays the
+pod UID/attempt log path and checks readability. It rechecks every thirty
+seconds asynchronously and switches when the running container changes.
+A failed recheck keeps the existing tail and reports DEGRADED with the
+current attempt unverified. Retries back off to at most five minutes;
+event reading continues during checks. This source-specific degraded
+state is reported on stderr, not in the collector heartbeat. It replays the
 current file on startup/switch; collector watermark and duplicate gates
 handle replays. Files deleted or rotated away while offline can still be
 lost. It requires node-local `crictl`, `stdbuf`, and `tail`.
