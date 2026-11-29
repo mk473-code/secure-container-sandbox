@@ -57,6 +57,13 @@ security/reports/
 # Module 4: runtime monitoring generated artifacts
 monitoring/alerts/alert-log.jsonl
 monitoring/alerts/falco-stream.log
+monitoring/alerts/collector-heartbeat.json
+
+# Acceptance-run evidence directories (local verification output)
+monitoring/acceptance-*/
+
+# Layer: threat-intel match output (generated)
+monitoring/threatintel/matches.jsonl
 
 # Module 5: automated response generated artifacts
 monitoring/incidents/incident-log.jsonl
