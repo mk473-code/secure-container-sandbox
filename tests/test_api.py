@@ -693,14 +693,15 @@ class HardeningTestCase(unittest.TestCase):
         self.assertEqual(r.status_code, 401)
 
     def test_rate_limit_scoped_by_token(self):
-        with mock.patch.dict(os.environ, {"SCS_RATE_LIMIT_READS": "2"}):
+        with mock.patch.dict(os.environ, {"SCS_RATE_LIMIT_READS": "2",
+                                          "SCS_ADMIN_TOKEN": "rate-tok-1"}):
             headers = {"Authorization": "Bearer rate-tok-1"}
             for _ in range(2):
                 self.assertEqual(self.client.get(
                     "/api/health", headers=headers,
                     environ_base={"REMOTE_ADDR": "10.77.77.77"})
                     .status_code, 200)
-            # Third call for that token exceeds the per-token limit.
+            # Third call for that verified token exceeds the limit.
             self.assertEqual(self.client.get(
                 "/api/health", headers=headers,
                 environ_base={"REMOTE_ADDR": "10.77.77.77"})
@@ -710,7 +711,60 @@ class HardeningTestCase(unittest.TestCase):
                 "/api/health", environ_base={"REMOTE_ADDR": "10.88.88.88"})
                 .status_code, 200)
 
+    def test_rotating_fake_tokens_do_not_bypass_rate_limit(self):
+        """Each wrong token must count against the client's IP bucket."""
+        with mock.patch.dict(os.environ, {"SCS_RATE_LIMIT_READS": "3",
+                                          "SCS_ADMIN_TOKEN": "real-token"}):
+            codes = [self.client.get(
+                "/api/health",
+                headers={"Authorization": "Bearer fake-%d" % i},
+                environ_base={"REMOTE_ADDR": "10.9.9.9"}).status_code
+                for i in range(6)]
+        self.assertEqual(codes, [200, 200, 200, 429, 429, 429])
+
+    def test_rotating_tokens_cannot_brute_force_mutating_route(self):
+        with mock.patch.dict(os.environ, {"SCS_RATE_LIMIT_WRITES": "2",
+                                          "SCS_ADMIN_TOKEN": "real-token"}):
+            codes = [self.client.post(
+                "/api/aws/sync", json={"dry_run": True},
+                headers={"Authorization": "Bearer guess-%d" % i},
+                environ_base={"REMOTE_ADDR": "10.9.9.10"}).status_code
+                for i in range(4)]
+        self.assertEqual(codes, [401, 401, 429, 429])
+
+    def test_rate_limit_bucket_memory_is_bounded(self):
+        """Many distinct clients cannot grow the bucket map without bound."""
+        with mock.patch.dict(os.environ, {"SCS_RATE_LIMIT_READS": "1000"}), \
+                mock.patch.object(api_module, "RATE_LIMIT_MAX_BUCKETS", 8):
+            for i in range(60):
+                self.client.get(
+                    "/api/health",
+                    headers={"Authorization": "Bearer flood-token-%d" % i},
+                    environ_base={"REMOTE_ADDR": "10.1.%d.%d" % (i // 200, i % 200 + 1)})
+            self.assertLessEqual(len(api_module.RATE_LIMIT_BUCKETS), 8)
+            # Keys never contain a raw credential.
+            self.assertFalse(any("flood-token" in key
+                                 for key in api_module.RATE_LIMIT_BUCKETS))
+
     # ---------------- Exact-origin CORS ----------------
+    def test_cors_loopback_disabled_by_default(self):
+        env = {k: v for k, v in os.environ.items()
+               if k != "SCS_CORS_DEV_LOOPBACK"}
+        env["SCS_CORS_ORIGINS"] = ""
+        with mock.patch.dict(os.environ, env, clear=True):
+            resp = self.client.options(
+                "/api/health", headers={"Origin": "http://localhost:5500"})
+        self.assertEqual(resp.status_code, 204)
+        self.assertNotIn("Access-Control-Allow-Origin", resp.headers)
+
+    def test_cors_loopback_opt_in(self):
+        with mock.patch.dict(os.environ, {"SCS_CORS_DEV_LOOPBACK": "1",
+                                          "SCS_CORS_ORIGINS": ""}):
+            resp = self.client.options(
+                "/api/health", headers={"Origin": "http://localhost:5500"})
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"),
+                         "http://localhost:5500")
     def test_cors_preflight_allowed(self):
         with mock.patch.dict(os.environ,
                              {"SCS_CORS_ORIGINS": "https://good.example"}):
@@ -764,6 +818,15 @@ class HardeningTestCase(unittest.TestCase):
         self.assertIn("duration_ms", rec)
         self.assertIn("client", rec)
         self.assertIn("ts", rec)
+
+    def test_access_log_marks_anonymous_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logp = os.path.join(tmp, "access.jsonl")
+            with mock.patch.dict(os.environ, {"SCS_ACCESS_LOG": logp}):
+                self.client.get("/api/health")
+            with open(logp, encoding="utf-8") as fh:
+                rec = json.loads(fh.read().splitlines()[0])
+        self.assertFalse(rec["auth"])
 
     def test_access_log_never_logs_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
