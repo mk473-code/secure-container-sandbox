@@ -14,6 +14,7 @@ Two test classes:
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
@@ -410,6 +411,79 @@ class SecurityScanAPITestCase(unittest.TestCase):
                         ".env", "password", "token", "api_key"]:
             self.assertNotIn(secret, body,
                              f"Secret leakage detected: {secret}")
+
+class TrivyNetworkOptionsTestCase(unittest.TestCase):
+    """Blocked-DNS support. No Docker or Trivy needed."""
+
+    def setUp(self):
+        for k in ("SCS_TRIVY_DNS", "SCS_TRIVY_DB_REPOSITORY", "SCS_TRIVY_SKIP_DB_UPDATE"):
+            os.environ.pop(k, None)
+
+    def test_defaults_add_nothing(self):
+        from security import gate
+        self.assertEqual(gate.trivy_network_options(), ([], []))
+
+    def test_dns_repo_and_skip_flags(self):
+        from security import gate
+        docker_args, trivy_args = gate.trivy_network_options(
+            dns="1.1.1.1", db_repository="ghcr.io/aquasecurity/trivy-db", skip_db_update=True)
+        self.assertEqual(docker_args, ["--dns", "1.1.1.1"])
+        self.assertEqual(trivy_args, ["--db-repository", "ghcr.io/aquasecurity/trivy-db", "--skip-db-update"])
+
+    def test_environment_defaults(self):
+        from security import gate
+        os.environ["SCS_TRIVY_DNS"] = "8.8.8.8"
+        os.environ["SCS_TRIVY_SKIP_DB_UPDATE"] = "1"
+        try:
+            self.assertEqual(gate.trivy_network_options(), (["--dns", "8.8.8.8"], ["--skip-db-update"]))
+        finally:
+            os.environ.pop("SCS_TRIVY_DNS"); os.environ.pop("SCS_TRIVY_SKIP_DB_UPDATE")
+
+    def test_rejects_unsafe_values(self):
+        from security import gate
+        with self.assertRaises(ValueError):
+            gate.trivy_network_options(dns="1.1.1.1; rm -rf /")
+        with self.assertRaises(ValueError):
+            gate.trivy_network_options(db_repository="x y;z")
+
+    def test_detects_db_download_failure(self):
+        from security import gate
+        self.assertTrue(gate.is_db_download_failure("dial tcp: lookup mirror.gcr.io: no such host"))
+        self.assertFalse(gate.is_db_download_failure("1 vulnerability found"))
+
+    def test_scan_command_carries_options(self):
+        from security import gate
+        captured = {}
+
+        def fake_run(cmd, **kw):
+            captured["cmd"] = cmd
+            class R:
+                returncode = 2
+                stdout = ""
+                stderr = "no such host"
+            return R()
+        with patch.object(gate.subprocess, "run", fake_run):
+            code, out, err = gate.run_trivy_scan("img:1", dns="1.1.1.1", skip_db_update=True)
+        cmd = captured["cmd"]
+        self.assertEqual(code, 2)
+        self.assertEqual(cmd[cmd.index("--dns") + 1], "1.1.1.1")
+        self.assertIn("--skip-db-update", cmd)
+        self.assertLess(cmd.index("--dns"), cmd.index(gate.TRIVY_IMAGE))
+        self.assertLess(cmd.index(gate.TRIVY_IMAGE), cmd.index("--skip-db-update"))
+
+    def test_main_reports_scan_not_performed_on_scanner_error(self):
+        import io, contextlib, tempfile
+        from security import gate
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(gate, "run_trivy_scan", lambda **kw: (2, "", "db_download_timeout: no such host")), \
+                patch.object(sys, "argv", ["gate", "--report-dir", tmp]):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = gate.main()
+        self.assertEqual(code, 2)
+        self.assertIn("SCAN NOT PERFORMED", buf.getvalue())
+        self.assertIn("--dns", buf.getvalue())
+
 
 
 if __name__ == "__main__":
