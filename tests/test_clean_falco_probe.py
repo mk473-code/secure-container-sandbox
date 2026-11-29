@@ -174,5 +174,83 @@ class ProbeTest(unittest.TestCase):
         self.assertIn('probe.yaml: Ok', out.stdout)
 
 
+class RetryTest(unittest.TestCase):
+    """command() must survive transient API timeouts without double-writing."""
+
+    def run_cmd(self, results, args):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            r = results.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return subprocess.CompletedProcess(cmd, r[0], r[1], r[2])
+        with patch.object(d.subprocess, 'run', fake), patch.object(d.time, 'sleep', lambda s: None):
+            try:
+                return d.command(args), len(calls)
+            except RuntimeError as e:
+                return str(e), len(calls)
+
+    def test_read_retries_tls_timeout_then_succeeds(self):
+        tls = (1, '', 'Unable to connect to the server: net/http: TLS handshake timeout')
+        out, n = self.run_cmd([tls, tls, (0, 'ok', '')], ['get', 'pods', '-A'])
+        self.assertEqual((out, n), ('ok', 3))
+
+    def test_read_gives_up_after_bounded_attempts(self):
+        tls = (1, '', 'TLS handshake timeout')
+        out, n = self.run_cmd([tls] * 8, ['get', 'pods', '-A'])
+        self.assertEqual(n, 8)
+        self.assertIn('kubectl exit 1', out)
+
+    def test_write_retries_only_when_server_never_reached(self):
+        tls = (1, '', 'Unable to connect to the server: net/http: TLS handshake timeout')
+        out, n = self.run_cmd([tls, (0, 'patched', '')], ['patch', 'configmap', 'x'])
+        self.assertEqual((out, n), ('patched', 2))
+
+    def test_write_with_server_error_is_not_retried(self):
+        out, n = self.run_cmd([(1, '', 'Error from server (Conflict): changed'), (0, 'x', '')],
+                              ['patch', 'configmap', 'x'])
+        self.assertEqual(n, 1)
+        self.assertIn('Conflict', out)
+
+    def test_marked_exec_timeout_is_never_repeated(self):
+        out, n = self.run_cmd([subprocess.TimeoutExpired('x', 1), (0, 'uid', '')],
+                              ['exec', '-n', 'ns', 'deployment/x', '--', 'sh', '-c', 'id'])
+        self.assertEqual(n, 1)
+        self.assertIn('timed out', out)
+
+
+class PreflightWaitTest(unittest.TestCase):
+    def test_waits_through_flapping_then_passes(self):
+        def pods(ready):
+            return json.dumps({'items': [{'metadata': {'name': 'p'}, 'status': {
+                'phase': 'Running', 'containerStatuses': [{'ready': ready}]}}]})
+        seq = [pods(False), pods(True), pods(False), pods(True), pods(True), pods(True)]
+        docker = json.dumps([
+            {'Name': '/scs-worker', 'Config': {'Labels': {'io.x-k8s.kind.cluster': 'scs'}}, 'State': {'Running': False}},
+            {'Name': '/scs-control-plane', 'Config': {'Labels': {'io.x-k8s.kind.cluster': 'scs'}}, 'State': {'Running': False}},
+            {'Name': '/scs-clean-control-plane', 'Config': {'Labels': {'io.x-k8s.kind.cluster': 'scs-clean'}}, 'State': {'Running': True}}])
+        with patch.object(d.subprocess, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 0, docker, '')), \
+                patch.object(d, 'command', lambda *a, **k: seq.pop(0)), patch.object(d.time, 'sleep', lambda s: None):
+            d.preflight()
+        self.assertEqual(seq, [])
+
+    def test_times_out_naming_the_bad_pod(self):
+        bad = json.dumps({'items': [{'metadata': {'name': 'sandbox-x'}, 'status': {
+            'phase': 'Running', 'containerStatuses': [{'ready': False}]}}]})
+        docker = json.dumps([
+            {'Name': '/scs-worker', 'Config': {'Labels': {'io.x-k8s.kind.cluster': 'scs'}}, 'State': {'Running': False}},
+            {'Name': '/scs-control-plane', 'Config': {'Labels': {'io.x-k8s.kind.cluster': 'scs'}}, 'State': {'Running': False}},
+            {'Name': '/scs-clean-control-plane', 'Config': {'Labels': {'io.x-k8s.kind.cluster': 'scs-clean'}}, 'State': {'Running': True}}])
+        clock = iter(range(0, 100000, 40))
+        with patch.object(d.subprocess, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 0, docker, '')), \
+                patch.object(d, 'command', lambda *a, **k: bad), patch.object(d.time, 'sleep', lambda s: None), \
+                patch.object(d.time, 'monotonic', lambda: next(clock)):
+            with self.assertRaises(RuntimeError) as cm:
+                d.preflight()
+        self.assertIn('sandbox-x', str(cm.exception))
+
+
 if __name__ == '__main__':
     unittest.main()
