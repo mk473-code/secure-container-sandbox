@@ -20,6 +20,7 @@ from unittest.mock import patch, MagicMock
 
 from security.gate import (
     DEFAULT_IMAGE,
+    TRIVY_IMAGE,
     VULNERABILITY_SEVERITY_THRESHOLD,
     evaluate_report,
     evaluate_report_file,
@@ -167,8 +168,9 @@ class SecurityGateLogicTestCase(unittest.TestCase):
 class SecurityGateIntegrationTestCase(unittest.TestCase):
     """Integration tests that run the actual Trivy scanner.
 
-    These tests require Docker and the secure-container-sandbox:v1 image.
-    They are skipped if Docker or the image is unavailable.
+    These tests require Docker and the image named by ``DEFAULT_IMAGE``
+    (``secure-container-sandbox:v5``). They are skipped if Docker or the
+    image is unavailable.
     """
 
     @classmethod
@@ -197,7 +199,7 @@ class SecurityGateIntegrationTestCase(unittest.TestCase):
         """Verify the official Trivy container image is present."""
         if not self.docker_available:
             self.skipTest("Docker is not available")
-        self.assertTrue(self._image_exists("aquasec/trivy:latest"))
+        self.assertTrue(self._image_exists(TRIVY_IMAGE))
 
     def test_project_image_available(self):
         """Verify the Module 1 image exists."""
@@ -412,4 +414,3 @@ class SecurityScanAPITestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
