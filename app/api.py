@@ -74,6 +74,11 @@ DEFAULT_ACCESS_LOG = PROJECT_ROOT / "logs" / "api-access.jsonl"
 
 # Module-level rate-limit buckets: {key: {"start": ts, "count": int}}.
 RATE_LIMIT_BUCKETS = {}
+# Hard cap on bucket count so a client cannot exhaust memory by sending
+# endless unique bearer tokens / source addresses. When the cap is hit the
+# oldest buckets are evicted (rate limiting then continues for the newest).
+RATE_LIMIT_MAX_BUCKETS = 10_000
+_LAST_RATE_CLEANUP = 0.0
 
 SECURITY_SCAN_REPORT = PROJECT_ROOT / "security" / "reports" / "vulnerability-report.json"
 AI_ANALYSIS_LOG = PROJECT_ROOT / "monitoring" / "analysis" / "analysis-log.jsonl"
@@ -794,6 +799,22 @@ def api_security_scan_post():
     if not valid:
         return _error(err, 400)
 
+    # Honest capability check: the container runs with a read-only root
+    # filesystem and no Docker socket, so an in-cluster scan cannot work.
+    # Fail with a clear 503 instead of a 500 from a failed mkdir/write.
+    report_dir = SECURITY_SCAN_REPORT.parent
+    try:
+        report_dir.mkdir(parents=True, exist_ok=True)
+        if not os.access(report_dir, os.W_OK):
+            raise PermissionError("report directory is not writable")
+    except OSError:
+        return jsonify({
+            "ok": False, "error": "scan_unavailable",
+            "detail": "The scan workspace is read-only (running inside the "
+                      "hardened container). Run the scan on the host.",
+            "image": image, "result": "unavailable"
+        }), 503
+
     try:
         exit_code, json_output, stderr_log = run_trivy_scan(image=image)
     except FileNotFoundError:
@@ -801,6 +822,12 @@ def api_security_scan_post():
             "ok": False, "error": "dependency_unavailable",
             "detail": "Docker is not installed or not on PATH",
             "image": image, "result": "error"
+        }), 503
+    except OSError as exc:
+        return jsonify({
+            "ok": False, "error": "scan_unavailable",
+            "detail": "The scan workspace is not writable: %s" % exc,
+            "image": image, "result": "unavailable"
         }), 503
     except subprocess.TimeoutExpired:
         return jsonify({
@@ -998,12 +1025,40 @@ def _rate_limits_from_env():
     return max(1, reads), max(1, writes)
 
 
+def _client_ip():
+    """Best-effort client address for rate limiting and access logging.
+
+    Behind a reverse proxy every request arrives from the proxy, so the
+    per-IP budget would be shared by all clients. Set SCS_TRUST_PROXY=1
+    only when a trusted proxy sets X-Forwarded-For; the first hop is then
+    used. The default trusts nothing (never spoofable by a direct client).
+    """
+    if os.environ.get("SCS_TRUST_PROXY", "0").lower() not in (
+            "0", "false", "no", "off"):
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        if forwarded:
+            return forwarded.split(",")[0].strip() or "0.0.0.0"
+    return str(request.remote_addr or "0.0.0.0")
+
+
 def _rate_limit_key():
-    """Key by token when authenticated (shared token = shared bucket), else IP."""
+    """Key by verified admin token (shared bucket), else by client IP.
+
+    Only a token that matches SCS_ADMIN_TOKEN earns its own bucket. A
+    missing, wrong, or random token is keyed by client address, so an
+    attacker cannot dodge the limit (or guess the admin token without
+    limit) by rotating fake bearer values. The verified token is hashed
+    so the process never keeps the credential as a dictionary key.
+    """
     header = request.headers.get("Authorization", "")
-    if header.startswith("Bearer "):
-        return "auth:" + header[len("Bearer "):].strip()
-    return "ip:" + str(request.remote_addr or "0.0.0.0")
+    expected = _admin_token()
+    if expected and header.startswith("Bearer "):
+        token = header[len("Bearer "):].strip()
+        if hmac.compare_digest(token.encode("utf-8", "replace"),
+                               expected.encode("utf-8", "replace")):
+            digest = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+            return "auth:" + digest[:32]
+    return "ip:" + _client_ip()
 
 
 def _expire_rate_buckets(now):
@@ -1012,27 +1067,43 @@ def _expire_rate_buckets(now):
              if now - v["start"] >= RATE_LIMIT_WINDOW_SECONDS]
     for k in stale:
         RATE_LIMIT_BUCKETS.pop(k, None)
+    if len(RATE_LIMIT_BUCKETS) > RATE_LIMIT_MAX_BUCKETS:
+        # Under a key-flooding attack, evict the oldest buckets down to
+        # half the cap so eviction is amortised across many requests.
+        ordered = sorted(RATE_LIMIT_BUCKETS.items(),
+                         key=lambda item: item[1]["start"])
+        for key, _ in ordered[:len(ordered) - RATE_LIMIT_MAX_BUCKETS // 2]:
+            RATE_LIMIT_BUCKETS.pop(key, None)
 
 
 def _check_rate_limit():
     """Increment and enforce the fixed-window limit. True when exceeded."""
     if not _rate_limit_enabled():
         return False
+    global _LAST_RATE_CLEANUP
     now = time.time()
     reads, writes = _rate_limits_from_env()
     limit = writes if _is_mutating_route() else reads
-    bucket = RATE_LIMIT_BUCKETS.get(_rate_limit_key())
+    key = _rate_limit_key()
+    bucket = RATE_LIMIT_BUCKETS.get(key)
     if bucket is None or now - bucket["start"] >= RATE_LIMIT_WINDOW_SECONDS:
         bucket = {"start": now, "count": 0}
-        RATE_LIMIT_BUCKETS[_rate_limit_key()] = bucket
+        RATE_LIMIT_BUCKETS[key] = bucket
     bucket["count"] += 1
-    _expire_rate_buckets(now)
+    # Prune at most once per second (or immediately when the cap is hit);
+    # pruning on every request made the limiter O(n) under load.
+    if (now - _LAST_RATE_CLEANUP >= 1.0
+            or len(RATE_LIMIT_BUCKETS) > RATE_LIMIT_MAX_BUCKETS):
+        _LAST_RATE_CLEANUP = now
+        _expire_rate_buckets(now)
     return bucket["count"] > limit
 
 
 def _reset_rate_limits():
     """Clear all rate-limit buckets (used by tests and manual resets)."""
+    global _LAST_RATE_CLEANUP
     RATE_LIMIT_BUCKETS.clear()
+    _LAST_RATE_CLEANUP = 0.0
 
 
 def _preflight_response(origin):
@@ -1072,7 +1143,7 @@ def _write_access_log(status):
             "path": request.path,
             "status": status,
             "duration_ms": duration_ms,
-            "client": _hash_ip(request.remote_addr),
+            "client": _hash_ip(_client_ip()),
             "auth": bool(getattr(g, "_auth_ok", False)),
             "rate_limited": bool(getattr(g, "_rate_limited", False)),
         }
@@ -1107,8 +1178,10 @@ def _api_guard():
         denied = _check_auth()
         if denied is not None:
             return denied
+        # Only a genuinely token-authenticated mutating request is marked.
+        # Open read-only GETs stay "anonymous" in the audit log.
+        g._auth_ok = True
 
-    g._auth_ok = True
     return None
 
 
@@ -1145,18 +1218,18 @@ def _is_loopback_http_origin(origin):
 def _origin_allowed(origin):
     """Exact-origin CORS decision.
 
-    Allowed when the origin is in the SCS_CORS_ORIGINS allow-list, or when
-    it is a loopback HTTP origin (used by the local static preview of
-    /website/ without listing ephemeral dev-server ports). Loopback support
-    can be disabled with SCS_CORS_DEV_LOOPBACK=0. Never a wildcard; only
-    the local loopback interface ever matches, and every mutating endpoint
-    still requires its bearer token regardless of origin.
+    Allowed when the origin is in the SCS_CORS_ORIGINS allow-list. The
+    loopback convenience exception is OFF by default and must be enabled
+    explicitly with SCS_CORS_DEV_LOOPBACK=1 (local static preview only).
+    Never a wildcard; only the local loopback interface ever matches, and
+    every mutating endpoint still requires its bearer token regardless of
+    origin.
     """
     if not origin:
         return False
     if origin in _allowed_origins():
         return True
-    if os.environ.get("SCS_CORS_DEV_LOOPBACK", "1").lower() in (
+    if os.environ.get("SCS_CORS_DEV_LOOPBACK", "0").lower() in (
             "0", "false", "no", "off"):
         return False
     return _is_loopback_http_origin(origin)
