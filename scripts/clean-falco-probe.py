@@ -144,10 +144,22 @@ def preflight():
         raise RuntimeError('unexpected node identities')
     if not all(x['State']['Running'] == (x['Name'] == '/' + NODE) for x in states):
         raise RuntimeError('unexpected node running states')
-    pods = json.loads(command(['get', 'pods', '-A', '-o', 'json']))['items']
-    if not pods or not all(p['status'].get('phase') == 'Running' and p['status'].get('containerStatuses')
-                           and all(c['ready'] for c in p['status']['containerStatuses']) for p in pods):
-        raise RuntimeError('pods not all ready before probe')
+    # Wait up to 180 s for 3 consecutive all-ready reads (laptop may be flapping).
+    end = time.monotonic() + 180
+    good = 0
+    while True:
+        pods = json.loads(command(['get', 'pods', '-A', '-o', 'json']))['items']
+        ok = bool(pods) and all(p['status'].get('phase') == 'Running' and p['status'].get('containerStatuses')
+                                and all(c['ready'] for c in p['status']['containerStatuses']) for p in pods)
+        good = good + 1 if ok else 0
+        if good >= 3:
+            return
+        if time.monotonic() > end:
+            bad = [p['metadata']['name'] for p in pods if not (p['status'].get('phase') == 'Running'
+                   and p['status'].get('containerStatuses')
+                   and all(c['ready'] for c in p['status']['containerStatuses']))]
+            raise RuntimeError('pods not all ready before probe: ' + ', '.join(bad))
+        time.sleep(5)
 
 
 def run(root, nonce=None):
