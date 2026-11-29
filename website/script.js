@@ -233,7 +233,7 @@ function renderModules() {
 
 function moduleLive1() {
     var rep = data.scanReport;
-    var img = (rep && rep.report && rep.report.ArtifactName) || "secure-container-sandbox:v1";
+    var img = (rep && rep.report && rep.report.ArtifactName) || "secure-container-sandbox:v5";
     return "Built image: <code>" + esc(img) + "</code> · hardened, non-root.";
 }
 
