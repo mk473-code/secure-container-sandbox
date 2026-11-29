@@ -19,29 +19,37 @@ TOTAL=$(powershell.exe -NoProfile -Command "(Get-CimInstance Win32_ComputerSyste
 case "$TOTAL" in ''|*[!0-9]*) die "cannot read total RAM; nothing changed";; esac
 GB=$((TOTAL / 1073741824))
 say "laptop RAM: ${GB} GB"
-MEM=$((GB * 60 / 100)); [ "$MEM" -gt 5 ] && MEM=5; [ "$MEM" -lt 3 ] && MEM=3
-
-if [ -f "$CFG" ] && grep -qiE '^[[:space:]]*memory[[:space:]]*=' "$CFG"; then
-  say ".wslconfig already sets memory, leaving it: $(grep -iE '^[[:space:]]*memory' "$CFG" | head -1)"
+MEM=$((TOTAL * 60 / 100 / 1073741824)); [ "$MEM" -gt 5 ] && MEM=5; [ "$MEM" -lt 3 ] && MEM=3
+CUR=$(grep -iE '^[[:space:]]*memory[[:space:]]*=' "$CFG" 2>/dev/null | head -1 | grep -oE '[0-9]+' | head -1)
+if [ -n "${CUR:-}" ] && [ "$CUR" -lt $((GB)) ]; then
+  say ".wslconfig memory=${CUR}GB is below RAM (${GB} GB), leaving it"
 else
   [ -f "$CFG" ] && cp "$CFG" "$CFG.bak-$(date +%Y%m%d%H%M%S)"
-  if [ -f "$CFG" ] && grep -qi '^\[wsl2\]' "$CFG"; then
+  if [ -n "${CUR:-}" ]; then
+    sed -i -E "s/^[[:space:]]*memory[[:space:]]*=.*/memory=${MEM}GB/I" "$CFG"
+  elif [ -f "$CFG" ] && grep -qi '^\[wsl2\]' "$CFG"; then
     sed -i "/^\[wsl2\]/I a memory=${MEM}GB\nswap=4GB" "$CFG"
   else
     printf '\n[wsl2]\nmemory=%sGB\nswap=4GB\n' "$MEM" >> "$CFG"
   fi
-  say "wrote memory=${MEM}GB swap=4GB to $CFG (backup next to it if one existed)"
+  say "set memory=${MEM}GB in $CFG (the old file is backed up next to it)"
 fi
 
+DD=$(powershell.exe -NoProfile -Command "(Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue | Select-Object -First 1).Path" 2>/dev/null | tr -d '\r')
+[ -z "$DD" ] && for c in "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe" "$LOCALAPPDATA\\Programs\\Docker\\Docker\\Docker Desktop.exe"; do
+  [ -f "$(cygpath -u "$c" 2>/dev/null)" ] && DD="$c" && break
+done
 say "restarting Docker Desktop (about 3 minutes)"
-taskkill.exe //IM "Docker Desktop.exe" //F >/dev/null 2>&1
+[ -n "$DD" ] && taskkill.exe //IM "Docker Desktop.exe" //F >/dev/null 2>&1
 wsl.exe --shutdown
 sleep 8
-DD="/c/Program Files/Docker/Docker/Docker Desktop.exe"
-[ -f "$DD" ] || die "Docker Desktop not at default path; start it yourself, then rerun this same command"
-cmd.exe //c start "" "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe" >/dev/null 2>&1
-for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 5; done
-docker info >/dev/null 2>&1 || die "Docker did not come back in 5 minutes; open Docker Desktop manually and rerun"
+if [ -n "$DD" ]; then
+  cmd.exe //c start "" "$DD" >/dev/null 2>&1
+else
+  say "If Docker Desktop does not start by itself within a minute, please open it from the Start menu. I am waiting up to 8 minutes."
+fi
+for i in $(seq 1 96); do docker info >/dev/null 2>&1 && break; sleep 5; done
+docker info >/dev/null 2>&1 || die "Docker did not come back in 8 minutes; open Docker Desktop and rerun this same command"
 say "docker is back"
 
 for n in scs-worker scs-control-plane; do
