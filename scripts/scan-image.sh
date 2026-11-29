@@ -8,7 +8,7 @@
 #
 # Usage:
 #   ./scripts/scan-image.sh
-#   ./scripts/scan-image.sh --image secure-container-sandbox:v1
+#   ./scripts/scan-image.sh --image secure-container-sandbox:v5
 #   ./scripts/scan-image.sh --severity HIGH,CRITICAL
 #
 set -euo pipefail

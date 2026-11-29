@@ -6,12 +6,12 @@ image vulnerability scanning, Kubernetes runtime isolation, runtime
 activity monitoring, and AI-assisted automated response and
 recommendations.
 
-> ✅ **Phase 6 / Module 5 — Automated Response (complete).** A deterministic
-> response handler consumes Module 4 alerts and, on a CRITICAL event,
-> isolates and replaces the affected sandbox workload, verifies the clean
-> replacement is healthy and still hardened, and records the full incident.
-> Demonstrated end-to-end on the live cluster. All five modules are now
-> complete.
+> ✅ **Phase 7 — Hardening & Deployment (implemented; see
+> [Verification status](#verification-status)).** All seven modules are
+> implemented: containerization, vulnerability gate, Kubernetes sandbox,
+> Falco detection, automated response, AWS archival, and advisory-only AI
+> analysis. The API adds bearer-token auth, fixed-window rate limiting,
+> exact-origin CORS, and structured access logging.
 
 ---
 
@@ -32,7 +32,7 @@ Python • Flask • Docker • Trivy • Kubernetes • Linux • Bash • Git 
 
 ## Project Status
 
-- **Current phase:** Phase 7 — Hardening & Deployment (API auth, rate limiting, CORS, access logging) complete
+- **Current phase:** Phase 7 — Hardening & Deployment (API auth, rate limiting, CORS, access logging) implemented; see Verification status below
 - **Target completion:** November 3/4, 2026
 - See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full development plan.
 
@@ -89,13 +89,13 @@ that blocks deployment when HIGH or CRITICAL vulnerabilities are detected.
 
 ```bash
 # Build the image (if not already built)
-docker build -t secure-container-sandbox:v1 .
+docker build -t secure-container-sandbox:v5 .
 
 # Run the security gate (Linux / Git Bash)
 ./scripts/scan-image.sh
 
 # Or run directly with Python
-python security/gate.py --image secure-container-sandbox:v1
+python security/gate.py --image secure-container-sandbox:v5
 ```
 
 On Windows PowerShell:
@@ -137,7 +137,7 @@ enforced at the `restricted` level.
    (or verify with `docker desktop kubernetes status`).
 2. **kubectl** (bundled with Docker Desktop) — verify with
    `kubectl version --client` and `kubectl cluster-info`.
-3. The local image `secure-container-sandbox:v1` (Module 1). Docker
+3. The local image `secure-container-sandbox:v5` (Module 1). Docker
    Desktop Kubernetes uses the local Docker image store directly —
    the deployment sets `imagePullPolicy: IfNotPresent`, so **no
    registry push is required**.
@@ -146,8 +146,14 @@ enforced at the `restricted` level.
 
 ```bash
 kubectl apply -f k8s/namespace.yaml
+# ServiceAccount + read-only RBAC used by /api/sandbox (required by the
+# deployment's serviceAccountName).
+kubectl apply -f k8s/rbac.yaml
 kubectl apply -f k8s/deployment.yaml
 kubectl apply -f k8s/service.yaml
+# Default-deny ingress/egress allow-list (needs a CNI that enforces
+# NetworkPolicy; see k8s/network-policy.yaml).
+kubectl apply -f k8s/network-policy.yaml
 
 # Watch the pod come up
 kubectl -n secure-container-sandbox get pods -w
@@ -423,13 +429,13 @@ scoping, dry-run behavior, replacement verification, and failure handling.
 ### Build the image
 
 ```bash
-docker build -t secure-container-sandbox:v1 .
+docker build -t secure-container-sandbox:v5 .
 ```
 
 ### Run the container
 
 ```bash
-docker run -d --name secure-container-sandbox -p 5000:5000 secure-container-sandbox:v1
+docker run -d --name secure-container-sandbox -p 5000:5000 secure-container-sandbox:v5
 # Then visit http://127.0.0.1:5000
 ```
 
@@ -456,6 +462,25 @@ Or run a single test module:
 PYTHONPATH=. python -m unittest tests.test_app -v
 ```
 
+## Verification status
+
+What has and has not been demonstrated on the current clean Kind cluster
+(Falco 0.45.2, chart 9.2.2, container plugin 0.7.6). Written to be read
+literally; nothing below is implied beyond what it says.
+
+| Area | Status |
+|---|---|
+| Unit and integration tests (`python -m pytest tests`) | Pass without Docker. 6 tests in `tests/test_security_gate.py` need Docker and Trivy and run only on a machine that has them. |
+| Falco sensor on the clean cluster | Starts, loads the project rules, and receives kernel events with zero buffer drops (diagnostic counters, Nov 18, 2026). |
+| Falco **alert for a real `sh` exec in the sandbox pod** on the clean cluster | **Not yet demonstrated.** One harmless `sh -c id` exec produced no alert. The cause is unproven (candidates: process visibility, container resolution, image-name resolution by the container plugin). A temporary read-only-by-design probe that prints the fields Falco computes for a marked exec is planned. |
+| Collector, response, incident log and dashboard fed by that real alert | Not demonstrated end to end on the clean cluster. They are covered by unit tests with synthetic Falco events and by the earlier first-cluster run described below. |
+| NetworkPolicy enforcement | Objects apply. Enforcement depends on the cluster's CNI and is **not verified** (needs a denied-path test). |
+| Automated response | Disabled unless explicitly started; dry-run by default in the diagnostic runs. |
+
+The "7 CRITICAL alerts captured" result in the runtime-protection section
+came from the earlier cluster and Falco setup, not from the clean cluster
+above.
+
 ## Dashboard API & Hardening (Phase 7)
 
 The Flask backend exposes a read-only dashboard API (`app/api.py`, registered on
@@ -477,7 +502,7 @@ It is the web-facing surface that the static S3 showcase (`website/`) polls.
 | GET  | `/api/aws/status` | no | AWS config presence only |
 | GET  | `/api/aws/logs` | no | server-side CloudWatch mirror (observability) |
 | GET  | `/api/config` | no | safe constants + capability flags |
-| POST | `/api/security/scan` | **Bearer token** | trigger a validated Trivy scan |
+| POST | `/api/security/scan` | **Bearer token** | trigger a validated Trivy scan (host only; `503` in-cluster) |
 | POST | `/api/aws/sync` | **Bearer token** | trigger the Module 6 archival sync (server-side) |
 
 ### Hardening controls
@@ -488,17 +513,38 @@ It is the web-facing surface that the static S3 showcase (`website/`) polls.
   configured the endpoints fail closed (`503 auth_not_configured`); a missing
   or wrong token returns `401`. Read-only endpoints stay open for the public
   dashboard.
-- **Rate limiting.** Fixed-window, per-token when authenticated and per-IP
-  otherwise. Returns `429` when exceeded. The static frontend never holds a
-  token, so browser-triggered writes are not possible by design.
+- **Rate limiting.** Fixed-window. Only a token that matches
+  `SCS_ADMIN_TOKEN` gets its own bucket (keyed by a hash); every other request,
+  including one carrying a wrong or random bearer token, is counted against the
+  client IP, so rotating fake tokens neither bypasses the limit nor allows
+  unlimited guessing. Returns `429` when exceeded. Bucket memory is capped
+  (10 000 entries, oldest evicted) and pruning runs at most once per second.
+  The static frontend never holds a token, so browser-triggered writes are not
+  possible by design.
 - **Exact-origin CORS.** Enabled only via `SCS_CORS_ORIGINS`
   (comma-separated exact origins). Non-listed origins get **no** CORS headers,
   and `Access-Control-Allow-Origin` is never `*`. `OPTIONS` preflight is
-  handled for mutating requests (`GET, POST, OPTIONS`).
+  handled for mutating requests (`GET, POST, OPTIONS`). A loopback-origin
+  convenience exception exists for the local static preview but is **off by
+  default**; enable it only in local development with
+  `SCS_CORS_DEV_LOOPBACK=1`.
 - **Structured access logging.** Every request is appended as one JSON line to
   `logs/api-access.jsonl` (or `SCS_ACCESS_LOG`). The log records method, path,
   status, duration, and a hashed client identifier — it **never** contains
-  Authorization headers, request bodies, or credentials.
+  Authorization headers, request bodies, or credentials. `auth` is `true` only
+  for requests that actually presented a valid token; open reads are logged as
+  anonymous.
+
+### Dashboard data source
+
+The detector, responder, and AI analysis run **outside** the cluster (on the
+host), so their JSONL artifacts live in `monitoring/`. The hardened pod runs
+with a read-only root filesystem and does not mount those paths: an in-cluster
+dashboard therefore serves a **snapshot baked at image build time**. For live
+detections, incidents, and analysis, run the dashboard on the host
+(`python app/app.py`, see Quick Start) or populate the files before building the
+image. The deployment comments document this boundary, and the API reports the
+scan endpoint as unavailable in-cluster rather than failing with a 500.
 
 ### Configuration environment variables
 
@@ -506,15 +552,19 @@ It is the web-facing surface that the static S3 showcase (`website/`) polls.
 |---|---|---|
 | `SCS_ADMIN_TOKEN` | *(unset)* | bearer token required for mutating endpoints |
 | `SCS_CORS_ORIGINS` | *(unset)* | comma-separated exact origins allowed CORS |
+| `SCS_CORS_DEV_LOOPBACK` | `0` | set to `1` to allow any loopback HTTP origin (local preview only) |
 | `SCS_RATE_LIMIT_ENABLED` | `1` | set to `0`/`false` to disable rate limiting |
 | `SCS_RATE_LIMIT_READS` | `1000` | read requests/minute per client |
 | `SCS_RATE_LIMIT_WRITES` | `300` | mutating requests/minute per client |
+| `SCS_TRUST_PROXY` | `0` | set to `1` only behind a trusted proxy that sets `X-Forwarded-For` |
 | `SCS_ACCESS_LOG` | `logs/api-access.jsonl` | access-log JSONL path |
 
 > **Deployment note.** For any non-local deployment run the app behind an HTTPS
 > reverse proxy with a production WSGI server (e.g. `gunicorn`) and set
-> `SCS_CORS_ORIGINS` to the S3 website origin. Never set `SCS_ADMIN_TOKEN` to a
-> value committed to the repository, and never ship it inside `website/`.
+> `SCS_CORS_ORIGINS` to the S3 website origin. Set `SCS_TRUST_PROXY=1` only when
+> that proxy is trusted to supply `X-Forwarded-For`; otherwise every client
+> shares the proxy's rate-limit bucket. Never set `SCS_ADMIN_TOKEN` to a value
+> committed to the repository, and never ship it inside `website/`.
 
 ## License
 

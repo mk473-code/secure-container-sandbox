@@ -184,6 +184,11 @@ def parse_falco_event(line):
     return event if isinstance(event, dict) else None
 
 
+def _text(value):
+    """Return ``value`` when it is a string, else '' (never raises)."""
+    return value if isinstance(value, str) else ""
+
+
 def classify_event(event, ttl_seconds=DEFAULT_STALE_TTL_SECONDS,
                    config=None):
     """Normalize a Falco event into an alert, or return None to ignore it.
@@ -192,20 +197,32 @@ def classify_event(event, ttl_seconds=DEFAULT_STALE_TTL_SECONDS,
     ``fresh: False`` so they are recorded but can never trigger responses.
     """
     rule = event.get("rule", "")
-    if rule not in SANDBOX_RULES:
+    if not isinstance(rule, str) or rule not in SANDBOX_RULES:
         return None
     fresh, event_time = _freshness(event.get("time"), ttl_seconds)
     falco_priority = str(event.get("priority", "UNKNOWN")).upper()
-    output = event.get("output", "")
-    fields = event.get("output_fields") or {}
-    container = (event.get("container", {}) or {}).get("name") \
-        or event.get("container_name") \
-        or fields.get("container.name")
-    image = (event.get("container", {}) or {}).get("image") \
-        or fields.get("container.image.repository")
-    namespace = fields.get("k8s.ns.name") or event.get("namespace_name")
-    pod = fields.get("k8s.pod.name") or event.get("pod_name")
+    output = _text(event.get("output", ""))
+    fields = event.get("output_fields")
+    if not isinstance(fields, dict):
+        fields = {}
+    container_obj = event.get("container")
+    if not isinstance(container_obj, dict):
+        container_obj = {}
+    # Untrusted event content: every identity field must be a plain string
+    # (or None) so a malformed event can never raise inside the pipeline.
+    container = _text(container_obj.get("name")
+                      or event.get("container_name")
+                      or fields.get("container.name")) or None
+    image = _text(container_obj.get("image")
+                  or fields.get("container.image.repository")) or None
+    namespace = _text(fields.get("k8s.ns.name")
+                      or event.get("namespace_name")) or None
+    pod = _text(fields.get("k8s.pod.name") or event.get("pod_name")) or None
     workload = "/".join(part for part in (namespace, pod) if part) or None
+    tags = event.get("tags", [])
+    if not isinstance(tags, list):
+        tags = []
+    tags = [t for t in tags if isinstance(t, str)]
     mitre = MITRE_ATTACK_MAP.get(rule, {
         "tactic": "Unknown",
         "technique": "T0000 - Unknown",
@@ -230,7 +247,7 @@ def classify_event(event, ttl_seconds=DEFAULT_STALE_TTL_SECONDS,
         "namespace": namespace,
         "pod": pod,
         "workload": workload,
-        "tags": event.get("tags", []),
+        "tags": tags,
         "fresh": fresh,
         "stale": not fresh,
         "fingerprint": _fingerprint({

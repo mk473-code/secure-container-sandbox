@@ -180,7 +180,15 @@ def collect(stream, alert_log=detector.DEFAULT_ALERT_LOG,
                 and event_dt < watermark_dt:
             stats["replayed_events"] += 1
             continue
-        alert = detector.classify_event(event, config=config)
+        try:
+            alert = detector.classify_event(event, config=config)
+        except (TypeError, AttributeError, ValueError, KeyError) as exc:
+            # A structurally odd event must never stop the collector.
+            stats["parse_errors"] += 1
+            stats["ignored_events"] += 1
+            if on_error is not None:
+                on_error("unclassifiable event: " + type(exc).__name__, line)
+            continue
         if alert is not None:
             # Provenance: an origin the input already carries (e.g.
             # attack-lab content replayed through the pipe) is retained;
