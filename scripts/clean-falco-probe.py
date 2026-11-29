@@ -18,11 +18,35 @@ NODE = 'scs-clean-control-plane'
 
 
 def command(args, payload=None, timeout=30):
-    p = subprocess.run(BASE + args, input=payload, stdout=subprocess.PIPE,
-                       text=True, timeout=timeout)
-    if p.returncode:
-        raise RuntimeError('kubectl exit ' + str(p.returncode) + ' for ' + ' '.join(args[:3]))
-    return p.stdout
+    """Run kubectl inside the clean node. Retries transient API timeouts.
+
+    Reads (get/logs/exec ls/--raw) retry on any failure. Writes (patch/delete,
+    and the marked exec) retry only when the server was never reached, so a
+    retry can never apply a change twice.
+    """
+    safe_read = args[0] in ('get', 'logs') or args[:1] == ['exec'] and 'ls' in args
+    last = ''
+    for attempt in range(8):
+        try:
+            p = subprocess.run(BASE + args, input=payload, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True, timeout=timeout + 30)
+        except subprocess.TimeoutExpired:
+            if not safe_read:
+                raise RuntimeError('kubectl timed out for ' + ' '.join(args[:3]))
+            last = 'timeout'
+            time.sleep(4)
+            continue
+        if not p.returncode:
+            return p.stdout
+        last = (p.stderr or '').strip().splitlines()[-1:] or ['']
+        last = last[0]
+        never_reached = ('TLS handshake timeout' in last or 'Unable to connect' in last
+                         or 'connection refused' in last)
+        if safe_read or never_reached:
+            time.sleep(4)
+            continue
+        break
+    raise RuntimeError('kubectl exit 1 for ' + ' '.join(args[:3]) + ': ' + last)
 
 
 def get(kind, name, namespace='monitoring'):
