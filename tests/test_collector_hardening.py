@@ -244,5 +244,52 @@ class FollowTest(unittest.TestCase):
         self.assertEqual(stats["reconnects"], 0)
 
 
-if __name__ == "__main__":
+
+class MalformedEventTest(unittest.TestCase):
+    """Valid JSON with wrong field types must never stop the collector."""
+
+    SHAPES = [
+        {"rule": ["list"]},
+        {"rule": {"a": 1}},
+        {"output_fields": 1},
+        {"output_fields": ["x"]},
+        {"output_fields": "str"},
+        {"output_fields": {"k8s.ns.name": 1, "k8s.pod.name": ["p"]}},
+        {"output_fields": {"container.name": {"a": 1}}},
+        {"container": "str"},
+        {"tags": "not-a-list"},
+        {"output": {"a": 1}},
+        {"time": 12345},
+        {"time": ["x"]},
+    ]
+
+    def test_malformed_events_do_not_raise_and_good_event_still_alerts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            good = _event("Sandbox Shell Spawned", "shell")
+            lines = []
+            for shape in self.SHAPES:
+                base = json.loads(good)
+                base.update(shape)
+                lines.append(json.dumps(base))
+            lines.append(good)
+            stats = collector.collect(
+                lines, alert_log=root / "a.jsonl",
+                incident_log=root / "i.jsonl", dry_run=True, respond=True)
+            self.assertEqual(stats["events"], len(lines))
+            # The well-formed event after the malformed ones is still handled.
+            self.assertGreaterEqual(stats["alerts"], 1)
+
+    def test_non_string_identity_fields_are_dropped_not_crashed(self):
+        from monitoring import detector
+        event = json.loads(_event("Sandbox Shell Spawned", "shell"))
+        event["output_fields"]["k8s.ns.name"] = 7
+        event["output_fields"]["k8s.pod.name"] = ["p"]
+        alert = detector.classify_event(event)
+        self.assertIsNone(alert["namespace"])
+        self.assertIsNone(alert["pod"])
+        self.assertIsNone(alert["workload"])
+
+
+if __name__ == "__main__":  # pragma: no cover
     unittest.main()
