@@ -23,6 +23,7 @@ The gate relies on Trivy's --exit-code 1 flag:
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -61,7 +62,44 @@ REPORT_DIR = PROJECT_ROOT / "security" / "reports"
 CACHE_DIR = PROJECT_ROOT / ".trivy-cache"
 
 
-def run_trivy_scan(image, severity=None, docker_socket=None, cache_dir=None):
+def trivy_network_options(dns=None, db_repository=None, skip_db_update=None):
+    """Return (docker_run_args, trivy_args) for blocked-DNS / offline setups.
+
+    Each value falls back to an environment variable so the dashboard API
+    and the CLI behave the same: SCS_TRIVY_DNS (e.g. 1.1.1.1),
+    SCS_TRIVY_DB_REPOSITORY (an alternative Trivy DB registry) and
+    SCS_TRIVY_SKIP_DB_UPDATE=1 (use an already cached DB, needs a prior
+    successful download into the cache directory).
+    """
+    dns = dns or os.environ.get("SCS_TRIVY_DNS") or None
+    db_repository = db_repository or os.environ.get("SCS_TRIVY_DB_REPOSITORY") or None
+    if skip_db_update is None:
+        skip_db_update = os.environ.get("SCS_TRIVY_SKIP_DB_UPDATE", "") == "1"
+    docker_args, trivy_args = [], []
+    if dns:
+        if not re.fullmatch(r"[0-9A-Fa-f:.]{3,45}", dns):
+            raise ValueError("invalid DNS server address: " + dns)
+        docker_args += ["--dns", dns]
+    if db_repository:
+        if not re.fullmatch(r"[A-Za-z0-9._:/@-]{3,200}", db_repository):
+            raise ValueError("invalid DB repository: " + db_repository)
+        trivy_args += ["--db-repository", db_repository]
+    if skip_db_update:
+        trivy_args += ["--skip-db-update"]
+    return docker_args, trivy_args
+
+
+def is_db_download_failure(stderr_log):
+    """True when Trivy's log shows the vulnerability DB could not be fetched."""
+    text = (stderr_log or "").lower()
+    return any(marker in text for marker in (
+        "db_download", "failed to download", "no such host", "mirror.gcr.io",
+        "tls handshake timeout", "i/o timeout", "temporary failure in name resolution",
+    ))
+
+
+def run_trivy_scan(image, severity=None, docker_socket=None, cache_dir=None,
+                   dns=None, db_repository=None, skip_db_update=None):
     """Run a Trivy scan on *image* via the official Trivy container.
 
     Returns (exit_code, json_report_str, stderr_log).
@@ -81,8 +119,10 @@ def run_trivy_scan(image, severity=None, docker_socket=None, cache_dir=None):
     Path(cache_path).mkdir(parents=True, exist_ok=True)
     Path(report_parent).mkdir(parents=True, exist_ok=True)
 
+    docker_net_args, trivy_net_args = trivy_network_options(
+        dns, db_repository, skip_db_update)
     cmd = [
-        "docker", "run", "--rm",
+        "docker", "run", "--rm", *docker_net_args,
         "-v", f"{docker_socket}:/var/run/docker.sock",
         "-v", f"{cache_path}:/root/.cache/trivy",
         TRIVY_IMAGE,
@@ -90,6 +130,7 @@ def run_trivy_scan(image, severity=None, docker_socket=None, cache_dir=None):
         "--severity", severity_str,
         "--exit-code", "1",
         "--format", "json",
+        *trivy_net_args,
         image,
     ]
 
@@ -218,6 +259,18 @@ def main():
         default=str(REPORT_DIR),
         help="Directory to save the JSON vulnerability report (default: %(default)s)",
     )
+    parser.add_argument(
+        "--dns", default=None,
+        help="DNS server for the Trivy container, e.g. 1.1.1.1 (when Docker DNS is blocked)",
+    )
+    parser.add_argument(
+        "--db-repository", default=None,
+        help="Alternative Trivy DB registry (default: Trivy's own)",
+    )
+    parser.add_argument(
+        "--skip-db-update", action="store_true", default=None,
+        help="Use the cached Trivy DB without downloading (needs one earlier successful scan)",
+    )
     args = parser.parse_args()
 
     severity = resolve_severity(
@@ -234,10 +287,17 @@ def main():
     print("(downloading Trivy DB on first run, then scanning...)")
     print()
 
-    exit_code, json_output, stderr_log = run_trivy_scan(
-        image=args.image,
-        severity=severity,
-    )
+    try:
+        exit_code, json_output, stderr_log = run_trivy_scan(
+            image=args.image,
+            severity=severity,
+            dns=args.dns,
+            db_repository=args.db_repository,
+            skip_db_update=args.skip_db_update,
+        )
+    except ValueError as exc:
+        print(f"SCAN NOT PERFORMED: {exc}")
+        return 2
 
     # Print Trivy's informational / progress log
     if stderr_log.strip():
@@ -261,6 +321,13 @@ def main():
             "by_severity": {},
             "details": [],
         }
+
+    if exit_code >= 2 and not json_output.strip():
+        print()
+        print("SCAN NOT PERFORMED. This is not a pass and not a vulnerability result.")
+        if is_db_download_failure(stderr_log):
+            print("Reason: the Trivy vulnerability DB could not be downloaded (DNS or network).")
+            print("Try: --dns 1.1.1.1  or  --db-repository <registry>  or  --skip-db-update (cached DB).")
 
     print_summary(result, exit_code, args.image)
 
