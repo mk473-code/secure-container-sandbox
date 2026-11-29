@@ -12,7 +12,7 @@ Intended future flow:
         -> FAIL -> deployment blocked
 
 Usage:
-    python security/gate.py --image secure-container-sandbox:v1
+    python security/gate.py --image secure-container-sandbox:v5
 
 The gate relies on Trivy's --exit-code 1 flag:
     exit code 0 -> no HIGH/CRITICAL vulnerabilities (PASS)
@@ -32,8 +32,8 @@ from pathlib import Path
 # severity levels cause the gate to fail and block deployment.
 VULNERABILITY_SEVERITY_THRESHOLD = ["CRITICAL", "HIGH"]
 
-DEFAULT_IMAGE = "secure-container-sandbox:v1"
-TRIVY_IMAGE = "aquasec/trivy:latest"
+DEFAULT_IMAGE = "secure-container-sandbox:v5"
+TRIVY_IMAGE = "aquasec/trivy:0.76.2"
 DOCKER_SOCKET = "//var/run/docker.sock"
 
 
@@ -269,5 +269,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-
 
