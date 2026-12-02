@@ -59,8 +59,8 @@ console.log("\n2. Read-only API endpoint paths");
   "/api/sandbox",
   "/api/detections",
   "/api/incidents",
-  "/api/aws/status",
   "/api/config",
+  "/api/r2/status",
 ].forEach(function (p) {
   check("references " + p, js.indexOf(p) !== -1);
 });
@@ -69,7 +69,7 @@ console.log("\n2. Read-only API endpoint paths");
 // The static public site holds no credential, so it cannot forge a scan.
 // No other mutating endpoint may ever be referenced by the frontend.
 check("no unintended mutating endpoints referenced",
-  !/\/api\/response\/execute|\/api\/ai\/analyze|\/api\/aws\/sync/.test(js),
+  !/\/api\/response\/execute|\/api\/ai\/analyze|\/api\/r2\/sync|\/api\/r2\/download/.test(js),
   "only the intentional authenticated POST /api/security/scan may be present");
 check("intentional authenticated mutating endpoint present",
   js.indexOf("/api/security/scan") !== -1,
@@ -94,8 +94,8 @@ check("no redundant demo/workflow section remains",
 /* 4. No credentials ---------------------------------------------------- */
 console.log("\n4. Credential hygiene");
 const credPatterns = [
-  [/AKIA[0-9A-Z]{16}/, "AWS access key id pattern"],
-  [/aws_secret_access_key\s*=/i, "AWS secret key assignment"],
+  [/AKIA[0-9A-Z]{16}/, "cloud access key id pattern"],
+  [/aws_secret_access_key\s*=/i, "cloud secret key assignment"],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "private key block"],
   [/kubeconfig/, "kubeconfig reference in JS"],
   [/sessionToken\s*=/i, "session token assignment"],
@@ -108,15 +108,15 @@ check("API_BASE_URL has no embedded credentials",
   !/\/\/[^@/\s]+:[^@/\s]+@/.test(js));
 
 // Phase 7: the public site must never hold anything that could authenticate a
-// write or sign AWS requests. These are the exact substrings that would be
-// present if the frontend were ever given a credential - absent today.
+// write or sign a cloud API request. These are the exact substrings that would
+// be present if the frontend were ever given a credential - absent today.
 ["SCS_ADMIN_TOKEN", "Authorization", "Bearer "].forEach(function (needle) {
   check("frontend contains no '" + needle + "'",
     js.indexOf(needle) === -1 && html.indexOf(needle) === -1);
 });
-check("no direct AWS SDK/API calls in JS",
-  !/new\s+AWS\.|AWS\.S3|AWS\.CloudWatch|aws-sdk/.test(js),
-  "AWS calls must stay server-side only");
+check("no direct cloud SDK/API calls in JS",
+  !/(new\s+)?(AWS|Azure|GCP)\.|aws-sdk|azure-sdk|@google-cloud\//.test(js),
+  "no cloud provider calls may be made from the browser");
 
 /* 5. HTML structural validity ----------------------------------------- */
 console.log("\n5. HTML structure");
@@ -149,7 +149,10 @@ check("balanced <section> tags",
 ["status-grid", "btn-refresh", "status-hint", "conn-dot", "conn-text",
  "detection-state", "detection-list", "detection-empty",
  "incident-state", "incident-list", "incident-empty",
- "aws-live-status"].forEach(function (id) {
+ "archive-live-status", "r2-panel-state", "r2-connection", "r2-local",
+ "r2-scheduler", "r2-last-success", "r2-next-run", "r2-uploaded",
+ "r2-pending", "r2-failed", "r2-verified", "r2-bytes", "r2-categories",
+ "r2-inventory", "r2-offline"].forEach(function (id) {
   check("element id present: " + id, idNames.indexOf(id) !== -1);
 });
 

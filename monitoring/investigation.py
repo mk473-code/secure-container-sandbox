@@ -20,6 +20,9 @@ INCIDENT_LOG = PROJECT_ROOT / "monitoring" / "incidents" / "incident-log.jsonl"
 ANALYSIS_LOG = PROJECT_ROOT / "monitoring" / "analysis" / "analysis-log.jsonl"
 AUDIT_LOG = PROJECT_ROOT / "monitoring" / "audit" / "audit-log.jsonl"
 EXPORT_DIR = PROJECT_ROOT / "docs" / "reports"
+CASE_DIR = PROJECT_ROOT / "monitoring" / "cases"
+CASE_LOG = CASE_DIR / "incident-cases.jsonl"
+CASE_JSON = CASE_DIR / "incident-cases.json"
 
 
 def _utc_now() -> str:
@@ -219,3 +222,46 @@ def export_csv(incidents: list[dict[str, Any]], output_path: Path) -> None:
         writer.writeheader()
         for inc in incidents:
             writer.writerow(inc)
+
+
+def persist_investigation_evidence(output_path: Path = CASE_LOG) -> dict[str, Any]:
+    """Persist classified incident cases to the R2-allow-listed cases path.
+
+    Uses atomic, bounded, deduplicated JSONL output. The source incident log
+    is never modified.
+    """
+    from monitoring.evidence_store import append_jsonl, write_json
+
+    incidents = _read_jsonl(INCIDENT_LOG)
+    records: list[dict[str, Any]] = []
+    for inc in incidents:
+        record = dict(inc)
+        record["classification"] = classify_incident(inc)
+        record["investigated_at"] = _utc_now()
+        records.append(record)
+    key_fields = ("time", "event_rule", "severity", "namespace",
+                  "deployment", "result", "response_action")
+    detail = append_jsonl(output_path, records, key_fields=key_fields,
+                          source="investigation-centre")
+    primary_path = output_path.with_suffix(".json") if output_path.name.endswith(
+        ".jsonl") else output_path
+    result = write_json(primary_path, records, key_fields=key_fields,
+                        source="investigation-centre")
+    result["source_incidents"] = len(incidents)
+    result["detail_log"] = detail
+    return result
+
+
+def main() -> int:
+    try:
+        print(json.dumps(persist_investigation_evidence(), indent=2,
+                         sort_keys=True))
+    except Exception as exc:  # noqa: BLE001 - never print a traceback
+        print(json.dumps({"ok": False, "error": type(exc).__name__,
+                          "detail": "investigation evidence persistence failed"}))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

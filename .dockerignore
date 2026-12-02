@@ -10,6 +10,7 @@
 # Documentation and planning (not needed in image)
 README.md
 PROJECT_PLAN.md
+docs/
 
 # Tests (not needed in image)
 tests/
@@ -19,26 +20,77 @@ __pycache__/
 **/__pycache__/
 *.py[cod]
 *.pyo
+.pytest_cache/
+.coverage
+.mypy_cache/
+.ruff_cache/
 
-# Environment and secrets
-.env
-.env.*
-**/.env
+# Virtual environments
 .venv/
 venv/
 env/
 
-# Python testing / coverage
-.coverage
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
+# Environment and credential files
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.auth-key
+secrets/
+**/secrets/
+
+# Cloudflare R2 runtime credentials, ledger and scheduler state
+monitoring/r2/r2.env
+monitoring/r2/r2-ledger.sqlite3
+monitoring/r2/r2-ledger.sqlite3-*
+monitoring/r2/r2-sync.lock
+monitoring/r2/scheduler.lock
+monitoring/r2/scheduler.pid
+monitoring/r2/scheduler.stop
+monitoring/r2/scheduler.json
+monitoring/r2/scheduler.json.tmp
+monitoring/r2/scheduler-lifecycle.log
+monitoring/r2/logs/
+monitoring/r2/tmp/
+monitoring/r2/*.local
+
+# Phase 2 authentication, FIM, recovery and report runtime state
+monitoring/phase2/
+
+# Generated evidence and reports (mount at runtime where needed)
+monitoring/alerts/*.jsonl
+monitoring/alerts/falco-stream.log
+monitoring/alerts/collector-heartbeat.json
+monitoring/incidents/*.jsonl
+monitoring/analysis/*.jsonl
+monitoring/analysis/*.json
+monitoring/audit/audit-log.jsonl
+monitoring/cases/
+monitoring/threatintel/
+security/reports/
+
+# Runtime databases and logs anywhere in the context
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-journal
+*.log
+logs/
 
 # Trivy cache (host-side, downloaded vulnerability DB)
 .trivy-cache/
+.trivy-cache;C/
+
+# Nested backup and unrelated repositories
+Final Year Project - Phase2/
+**/Final Year Project - Phase2/
+**/.git/
 
 # OS files
 .DS_Store
 Thumbs.db
-
-

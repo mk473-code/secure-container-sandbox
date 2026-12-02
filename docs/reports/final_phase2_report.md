@@ -20,6 +20,14 @@ when credentials are available.
 
 **Final commit:** ee92266
 
+> **Current-state addendum (R2 work):** this historical Phase 2 report is
+> preserved as evidence, but its AWS/CloudWatch wording is superseded. AWS
+> infrastructure and credentials have been removed. Module 6 is a local-first
+> Local Evidence Archive with an optional host-side Cloudflare R2 mirror.
+> The current working tree has uncommitted changes; nothing was committed.
+> Live R2 validation is pending. See
+> `docs/reports/final_phase2_r2_report.md` and `docs/R2_ARCHIVE.md`.
+
 
 ## 2. Implementation Summary
 

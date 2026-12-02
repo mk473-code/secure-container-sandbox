@@ -138,7 +138,7 @@ function renderOffline() {
         grid.appendChild(makeRow("Sandbox", pill("Unavailable", "off")));
         grid.appendChild(makeRow("Detections", pill("No Events", "off")));
         grid.appendChild(makeRow("Incidents", pill("No Incidents", "off")));
-        grid.appendChild(makeRow("Cloud (AWS)", pill("Unavailable", "off")));
+        grid.appendChild(makeRow("Evidence archive", pill("Unavailable", "off")));
     }
 
     /* Module registry — all 7 modules shown as Unavailable. */
@@ -151,7 +151,7 @@ function renderOffline() {
     });
 
     /* Live test detail card (vulnerability report only). */
-    setHTML("live-scan", pill("Unavailable", "off") + '<div class="aws-detail">No scan data.</div>');
+    setHTML("live-scan", pill("Unavailable", "off") + '<div class="detail-note">No scan data.</div>');
 
     /* Detections (Module 4). */
     setHTML("detection-state", '<span class="state-banner unavailable">Unavailable &mdash; waiting for backend.</span>');
@@ -165,10 +165,15 @@ function renderOffline() {
     var incEmpty = document.getElementById("incident-empty");
     if (incEmpty) { incEmpty.style.display = "none"; }
 
-    /* Cloud Integration (Module 6). */
-    setHTML("aws-live-status",
+    /* Local Evidence Archive (Module 6). */
+    setHTML("archive-live-status",
         pill("Unavailable", "off") +
-        '<div class="aws-detail">Configuration cannot be loaded.</div>');
+        '<div class="detail-note">Local artifact status cannot be loaded.</div>');
+
+    /* Cloudflare R2 mirror (optional). */
+    setHTML("r2-panel-state",
+        pill("R2 status unavailable", "off") +
+        '<div class="detail-note">The host-side R2 mirror API could not be reached; local evidence is unchanged.</div>');
 
     /* AI (Module 7). */
     setHTML("ai-analysis", '<span class="state-banner unavailable">Unavailable &mdash; waiting for backend.</span>');
@@ -179,7 +184,7 @@ function renderOffline() {
     setText("kpi-vulns-value", "—");
     setText("kpi-detections-value", "—");
     setText("kpi-incidents-value", "—");
-    setText("kpi-cloud-value", "—");
+    setText("kpi-archive-value", "—");
 }
 /* ------------------------------------------------------------------ */
 /*  Online rendering                                                   */
@@ -190,6 +195,15 @@ function badge(label, cls, count) {
 }
 
 /* ---- Module cards ------------------------------------------------- */
+function getModule(id) {
+    var list = (data.modules && !data.modules.error && Array.isArray(data.modules.modules))
+        ? data.modules.modules : [];
+    for (var i = 0; i < list.length; i++) {
+        if (list[i].id === id) { return list[i]; }
+    }
+    return null;
+}
+
 function renderModules() {
     var mods = document.querySelectorAll(".module-status");
     var list = (data.modules && !data.modules.error && Array.isArray(data.modules.modules))
@@ -232,7 +246,7 @@ function renderModules() {
 
 function moduleLive1() {
     var rep = data.scanReport;
-    var img = (rep && rep.report && rep.report.ArtifactName) || "secure-container-sandbox:v1";
+    var img = (rep && rep.report && rep.report.ArtifactName) || "secure-container-sandbox:v5";
     return "Built image: <code>" + esc(img) + "</code> · hardened, non-root.";
 }
 
@@ -284,13 +298,17 @@ function moduleLive5() {
 }
 
 function moduleLive6() {
-    var aws = data.awsStatus;
-    if (!aws || aws.error) {
+    var m = getModule(6);
+    if (!m) {
         return pill("Unavailable", "off");
     }
-    return aws.configured
-        ? pill("Configured", "on") + ' <span class="live-muted">AWS archival ready.</span>'
-        : pill("Not Configured", "off") + ' <span class="live-muted">No AWS variables set.</span>';
+    if (m.status !== "implemented") {
+        return pill("No Artifacts", "off") + ' <span class="live-muted">Local artifact directories are incomplete.</span>';
+    }
+    var artifacts = m.artifacts || {};
+    var present = Object.keys(artifacts).filter(function (k) { return artifacts[k]; }).length;
+    return pill("Local only", "neutral") + ' <span class="live-muted">' +
+        present + " local artifact set(s) retained; no cloud upload.</span>";
 }
 
 function moduleLive7() {
@@ -373,7 +391,7 @@ function renderDetections() {
         stateEl.innerHTML = '<span class="state-banner unavailable">Unavailable &mdash; no Falco alert log present.</span>';
         listEl.innerHTML = "";
         emptyEl.style.display = "none";
-        if (liveEl) { liveEl.innerHTML = pill("No Log", "off") + '<div class="aws-detail">Alert log file not found on the backend.</div>'; }
+        if (liveEl) { liveEl.innerHTML = pill("No Log", "off") + '<div class="detail-note">Alert log file not found on the backend.</div>'; }
         return;
     }
 
@@ -381,7 +399,7 @@ function renderDetections() {
         stateEl.innerHTML = '<span class="state-banner available">No detection events available.</span>';
         listEl.innerHTML = "";
         emptyEl.style.display = "block";
-        if (liveEl) { liveEl.innerHTML = pill("Clear", "on") + '<div class="aws-detail">No detection events in the alert log.</div>'; }
+        if (liveEl) { liveEl.innerHTML = pill("Clear", "on") + '<div class="detail-note">No detection events in the alert log.</div>'; }
         return;
     }
 
@@ -426,7 +444,7 @@ function renderIncidents() {
         stateEl.innerHTML = '<span class="state-banner unavailable">Unavailable &mdash; no incident audit log present.</span>';
         listEl.innerHTML = "";
         emptyEl.style.display = "none";
-        if (liveEl) { liveEl.innerHTML = pill("No Log", "off") + '<div class="aws-detail">Incident audit log file not found on the backend.</div>'; }
+        if (liveEl) { liveEl.innerHTML = pill("No Log", "off") + '<div class="detail-note">Incident audit log file not found on the backend.</div>'; }
         return;
     }
 
@@ -434,7 +452,7 @@ function renderIncidents() {
         stateEl.innerHTML = '<span class="state-banner available">No incidents recorded.</span>';
         listEl.innerHTML = "";
         emptyEl.style.display = "block";
-        if (liveEl) { liveEl.innerHTML = pill("Clear", "on") + '<div class="aws-detail">No incidents in the audit log.</div>'; }
+        if (liveEl) { liveEl.innerHTML = pill("Clear", "on") + '<div class="detail-note">No incidents in the audit log.</div>'; }
         return;
     }
 
@@ -482,12 +500,12 @@ function renderSecurity() {
 
     if (!scan || scan.error) {
         el.innerHTML = pill("Unavailable", "off") +
-            '<div class="aws-detail">' + esc(scan && scan.error ? scan.error : "no scan report available.") + "</div>";
+            '<div class="detail-note">' + esc(scan && scan.error ? scan.error : "no scan report available.") + "</div>";
         return;
     }
     if (!scan.available) {
         el.innerHTML = pill("No Report", "off") +
-            '<div class="aws-detail">' + esc(scan.error || "No vulnerability report exists yet.") + "</div>";
+            '<div class="detail-note">' + esc(scan.error || "No vulnerability report exists yet.") + "</div>";
         return;
     }
 
@@ -500,7 +518,7 @@ function renderSecurity() {
         badge("HIGH", "high", sums.HIGH) +
         badge("MEDIUM", "medium", sums.MEDIUM) +
         badge("LOW", "low", sums.LOW) + "</div>";
-    html += '<div class="aws-detail">Image: <code>' + esc(image) + "</code> · Scan: " + esc(created) + "</div>";
+    html += '<div class="detail-note">Image: <code>' + esc(image) + "</code> · Scan: " + esc(created) + "</div>";
 
     var rows = "";
     (report.Results || []).forEach(function (r) {
@@ -589,45 +607,147 @@ function renderAI() {
     if (liveEl) { liveEl.innerHTML = pill("Advisory-only", "neutral") + " " + pill(records + " records", "neutral"); }
 }
 
-/* ---- AWS (Module 6) ------------------------------------------------ */
-function renderAWS() {
-    var el = document.getElementById("aws-live-status");
-    var liveEl = document.getElementById("live-cloud");
-    var kpiEl = document.getElementById("kpi-cloud-value");
-    var aws = data.awsStatus;
+/* ---- Local Evidence Archive (Module 6) ----------------------------- */
+function renderArchive() {
+    var el = document.getElementById("archive-live-status");
+    var kpiEl = document.getElementById("kpi-archive-value");
+    var m = getModule(6);
 
     if (!el) { return; }
 
-    if (!aws || aws.error) {
-        el.innerHTML = pill("Unavailable", "off") + '<div class="aws-detail">AWS status cannot be loaded.</div>';
-        if (liveEl) { liveEl.innerHTML = pill("Unavailable", "off"); }
+    if (!m) {
+        el.innerHTML = pill("Unavailable", "off") + '<div class="detail-note">Local artifact status cannot be loaded.</div>';
+        if (kpiEl) { kpiEl.textContent = "—"; }
         return;
     }
 
-    if (!aws.configured) {
-        el.innerHTML = pill("Not Configured", "off") +
-            '<div class="aws-detail">AWS environment variables are not set on the backend. Module 6 archival is unavailable.</div>';
-        if (liveEl) { liveEl.innerHTML = pill("Not Configured", "off"); }
-        if (kpiEl) { kpiEl.textContent = "Not configured"; }
-        return;
-    }
-
-    var varsHtml = "";
-    var vs = aws.variables_set || {};
-    Object.keys(vs).forEach(function (name) {
-        varsHtml += '<span class="aws-var ' + (vs[name] ? "set" : "") + '">' + esc(name) + (vs[name] ? " set" : " unset") + "</span>";
+    var artifacts = m.artifacts || {};
+    var labels = {
+        alerts: "Falco alert log",
+        incidents: "Incident audit log",
+        ai_analysis: "AI analysis log",
+        reports: "Advisory report files"
+    };
+    var items = "";
+    Object.keys(labels).forEach(function (key) {
+        var present = !!artifacts[key];
+        items += '<span class="archive-item ' + (present ? "set" : "") + '">' +
+            esc(labels[key]) + (present ? " present" : " absent") + "</span>";
     });
 
     el.innerHTML =
-        '<div class="aws-head">' + pill("Configured", "on") + "</div>" +
-        '<div class="aws-detail">CLI installed: ' + (aws.cli_installed ? "yes" : "no") +
-        " · Default log group: <code>" + esc(aws.log_group_default || "—") + "</code></div>" +
-        '<div class="aws-vars">' + varsHtml + "</div>" +
-        '<div class="aws-detail">Archival sync runs only on the server via the authenticated admin path;the browser never performs AWS operations.</div>';
+        '<div class="archive-head">' + pill("Local only", "neutral") + "</div>" +
+        '<div class="detail-note">Artifacts are retained on this host filesystem. No cloud upload, remote mirror, or off-host backup is configured.</div>' +
+        '<div class="archive-items">' + items + "</div>" +
+        '<div class="detail-note">Archive locations: <code>monitoring/</code>, <code>security/reports/</code>, <code>docs/reports/</code>.</div>';
 
-    if (liveEl) { liveEl.innerHTML = pill("Configured", "on") + '<div class="aws-detail">AWS archival + CloudWatch mirror ready.</div>'; }
-    if (kpiEl) { kpiEl.textContent = "Configured"; }
+    if (kpiEl) { kpiEl.textContent = m.status === "implemented" ? "Local" : "Partial"; }
 }
+
+/* ---- Cloudflare R2 mirror (optional, host-side) -------------------- */
+function formatBytes(value) {
+    var n = Number(value || 0);
+    if (!isFinite(n) || n <= 0) { return "0 B"; }
+    var units = ["B", "KB", "MB", "GB", "TB"];
+    var i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? String(Math.round(n)) : n.toFixed(n >= 10 ? 0 : 1)) + " " + units[i];
+}
+
+function r2Pill(label, state) {
+    return pill(esc(label), state);
+}
+
+function renderR2() {
+    var r2 = data.r2status;
+    var banner = document.getElementById("r2-panel-state");
+
+    function unavailable(reason) {
+        if (banner) {
+            banner.innerHTML = r2Pill("R2 status unavailable", "off") +
+                '<div class="detail-note">' + esc(reason || "The R2 mirror API could not be read.") + "</div>";
+        }
+        ["r2-connection", "r2-local", "r2-scheduler", "r2-last-success",
+         "r2-next-run", "r2-uploaded", "r2-pending", "r2-failed", "r2-verified",
+         "r2-bytes"].forEach(function (id) { setText(id, "\u2014"); });
+        setHTML("r2-categories", "");
+    }
+
+    if (!r2 || r2.error || r2.ok === false) {
+        unavailable(r2 && (r2.error || r2.detail));
+        return;
+    }
+
+    var integration = r2.integration || {};
+    var connection = r2.connection || {};
+    var scheduler = r2.scheduler || {};
+    var sync = r2.sync || {};
+    var metrics = r2.metrics || {};
+    var state = String(r2.state || "unknown");
+
+    if (!integration.enabled) {
+        if (banner) banner.innerHTML = r2Pill("Disabled", "neutral") +
+            '<div class="detail-note">Cloudflare R2 integration is switched off (SCS_R2_ENABLED=0). Local evidence is unaffected.</div>';
+    } else if (!integration.configured) {
+        if (banner) banner.innerHTML = r2Pill("Not configured", "neutral") +
+            '<div class="detail-note">No R2 credentials are configured on this host. Local evidence remains authoritative; nothing is uploaded.</div>';
+    } else {
+        var stateClass = state === "healthy" ? "on" : (state === "offline" || state === "error" ? "off" : (state === "degraded" ? "warn" : "neutral"));
+        if (banner) banner.innerHTML = r2Pill(state, stateClass) +
+            '<div class="detail-note">Bucket <code>' + esc(integration.bucket || "") +
+            "</code> &middot; region <code>" + esc(integration.region || "") +
+            "</code> &middot; host-side scheduler; the restricted Kubernetes pod cannot reach R2.</div>";
+    }
+
+    var connState = !integration.enabled ? "Disabled" : (!integration.configured ? "Not configured" :
+        (connection.state === "online" ? "Online" : (connection.state === "offline" ? "Offline" : "Unknown")));
+    var connClass = connection.state === "online" ? "on" : (connection.state === "offline" ? "off" : "neutral");
+    setHTML("r2-connection", r2Pill(connState, connClass) +
+        (connection.latency_ms != null ? ' <span class="detail-note">' + esc(connection.latency_ms) + " ms</span>" : ""));
+
+    var local = r2.local || {};
+    setHTML("r2-local", r2Pill(local.available ? "Authoritative" : "Unknown", local.available ? "on" : "neutral"));
+
+    if (scheduler.running) {
+        setHTML("r2-scheduler", r2Pill("Running (PID " + esc(scheduler.pid) + ")", "on"));
+    } else if (integration.configured && integration.enabled) {
+        setHTML("r2-scheduler", r2Pill("Stopped", "warn"));
+    } else {
+        setHTML("r2-scheduler", r2Pill("Inactive", "neutral"));
+    }
+
+    setText("r2-last-success", sync.last_success_at ? formatTime(sync.last_success_at) : "Never");
+    setText("r2-next-run", scheduler.next_run_at ? formatTime(scheduler.next_run_at) : "Not scheduled");
+    setText("r2-uploaded", String(metrics.uploaded_objects || 0));
+    setText("r2-pending", String(metrics.pending_objects || 0));
+    setText("r2-failed", String(metrics.failed_objects || 0));
+    setText("r2-verified", String(metrics.verified_objects || 0));
+    setText("r2-bytes", formatBytes(metrics.uploaded_bytes));
+
+    var categories = r2.categories || [];
+    var html = "";
+    categories.forEach(function (c) {
+        var enabled = !!c.enabled;
+        html += '<span class="archive-item ' + (c.objects > 0 ? "set" : "") + '">' +
+            esc(c.label || c.name) + " &middot; " + (enabled ? (c.objects + " objects") : "disabled") +
+            "</span>";
+    });
+    setHTML("r2-categories", html || '<span class="detail-note">No evidence categories configured.</span>');
+
+    var inv = document.getElementById("r2-inventory");
+    if (inv) {
+        inv.textContent = "Remote inventory: " +
+            (integration.configured ? "available through the authenticated API/CLI; " : "not configured; ") +
+            "ledger holds " + String(metrics.total_objects || 0) + " tracked object(s).";
+    }
+    var offline = document.getElementById("r2-offline");
+    if (offline) {
+        offline.textContent = connection.state === "offline"
+            ? "Offline fallback active: uploads are queued in the local ledger and retried automatically when R2 is reachable."
+            : "Offline fallback: local evidence and ledger metrics remain available without cloud connectivity.";
+    }
+}
+
 /* ---- KPI + status grid + top-level orchestration ------------------- */
 function renderKPIs() {
     var mods = (data.modules && !data.modules.error && Array.isArray(data.modules.modules)) ? data.modules.modules : [];
@@ -678,8 +798,8 @@ function renderStatusGrid(online) {
     var inc = data.incidents;
     grid.appendChild(makeRow("Incident history", inc && !inc.error ? (inc.available ? (inc.count > 0 ? pill(inc.count + " Incidents", "warn") : pill("No Incidents", "neutral")) : pill("Unavailable", "off")) : pill("Unavailable", "off")));
 
-    var aws = data.awsStatus;
-    grid.appendChild(makeRow("AWS", aws && !aws.error ? (aws.configured ? pill("Configured", "on") : pill("Not configured", "off")) : pill("Unavailable", "off")));
+    var archive = getModule(6);
+    grid.appendChild(makeRow("Evidence archive", archive ? (archive.status === "implemented" ? pill("Local", "on") : pill("Incomplete", "off")) : pill("Unavailable", "off")));
 
     var ai = data.aiAnalysis;
     var aiRecords = (ai && !ai.error && ai.records && ai.records.length) ? ai.records.length : 0;
@@ -703,7 +823,8 @@ function render() {
     renderIncidents();
     renderSecurity();
     renderAI();
-    renderAWS();
+    renderArchive();
+    renderR2();
     renderKPIs();
     renderSBOM();
     renderK8sPolicy();
@@ -1007,7 +1128,6 @@ function refreshAll() {
     fetchEndpoint("/api/sandbox", "sandbox");
     fetchEndpoint("/api/detections", "detections");
     fetchEndpoint("/api/incidents", "incidents");
-    fetchEndpoint("/api/aws/status", "awsStatus");
     fetchEndpoint("/api/security/scan", "scanReport");
     fetchEndpoint("/api/ai/analysis", "aiAnalysis");
     fetchEndpoint("/api/ai/reports", "aiReports");
@@ -1029,10 +1149,11 @@ function refreshAll() {
     fetchEndpoint("/api/notifications/status", "notifStatus");
     fetchEndpoint("/api/recovery/status", "drStatus");
     fetchEndpoint("/api/image-signing/verify", "imageSigningStatus");
+    fetchEndpoint("/api/r2/status", "r2status");
 
     Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
                         11, 12, 13, 14, 15, 16, 17, 18, 19,
-                        20, 21, 22, 23, 24, 25]).then(function () {
+                        20, 21, 22, 23, 24]).then(function () {
         refreshInFlight = false;
         enableRefresh();
         render();

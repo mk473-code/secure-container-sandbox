@@ -16,15 +16,26 @@ import os
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 from security.gate import (
     DEFAULT_IMAGE,
+    TRIVY_IMAGE,
     VULNERABILITY_SEVERITY_THRESHOLD,
+    TrivyReportError,
+    TrivyScannerError,
+    docker_available,
+    docker_mount_path,
     evaluate_report,
     evaluate_report_file,
+    parse_trivy_report,
     run_trivy_scan,
+    sanitize_diagnostics,
     save_report,
+    scan_image,
+    trivy_db_status,
 )
 
 import app.api as api_module
@@ -164,82 +175,167 @@ class SecurityGateLogicTestCase(unittest.TestCase):
 
 
 
+    def test_parse_trivy_report_rejects_empty_and_malformed(self):
+        with self.assertRaises(TrivyReportError):
+            parse_trivy_report("")
+        with self.assertRaises(TrivyReportError):
+            parse_trivy_report("not json")
+        with self.assertRaises(TrivyReportError):
+            parse_trivy_report('{"unexpected": true}')
+
+    def test_docker_mount_path_handles_windows_and_git_bash(self):
+        self.assertEqual(docker_mount_path(Path(r"C:\Final Year Project\.trivy-cache")),
+                         "C:/Final Year Project/.trivy-cache")
+        self.assertEqual(docker_mount_path(Path("/c/Final Year Project/.trivy-cache")),
+                         "C:/Final Year Project/.trivy-cache")
+
+    def test_sanitize_diagnostics_redacts_urls_and_secrets(self):
+        text = ("2026-01-01 INFO download https://user:pass@example.invalid/db\n"
+                "token=abcdefghijklmnop\n")
+        clean = sanitize_diagnostics(text)
+        self.assertIn("<redacted-url>", clean)
+        self.assertNotIn("abcdefghijklmnop", clean)
+
+    @patch("security.gate.run_trivy_scan")
+    def test_scan_image_rejects_exit_report_mismatch(self, mock_scan):
+        mock_scan.return_value = (0, '{"Results": [{"Vulnerabilities": [{"Severity": "HIGH"}]}]}', "")
+        with self.assertRaises(TrivyScannerError):
+            scan_image("image:test")
+
+    @patch("security.gate.run_trivy_scan")
+    def test_scan_image_decision_matches_report(self, mock_scan):
+        mock_scan.return_value = (1, '{"Results": [{"Vulnerabilities": [{"Severity": "HIGH"}]}]}', "")
+        result = scan_image("image:test")
+        self.assertEqual(result["decision"], "BLOCK")
+        self.assertFalse(result["pass"])
+
+    def test_trivy_db_status_reports_unavailable_when_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status = trivy_db_status(Path(tmp))
+            self.assertFalse(status["available"])
+            self.assertGreaterEqual(status["max_age_hours"], 1)
+
+    def test_trivy_db_status_parses_nanosecond_timestamps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "db"
+            db.mkdir()
+            (db / "trivy.db").write_bytes(b"db")
+            stamp = datetime.now(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%S.%f") + "123Z"
+            (db / "metadata.json").write_text(
+                json.dumps({"UpdatedAt": stamp, "Version": 2}))
+            status = trivy_db_status(Path(tmp))
+            self.assertTrue(status["available"], status)
+            self.assertIsNotNone(status["age_hours"])
+
+    def test_dns_server_override_is_validated(self):
+        import security.gate as gate
+        original = gate.DNS_SERVER
+        try:
+            gate.set_dns_server("1.1.1.1")
+            self.assertEqual(gate._dns_args(), ["--dns", "1.1.1.1"])
+            with self.assertRaises(ValueError):
+                gate.set_dns_server("1.1.1.1 ; rm -rf /")
+            self.assertEqual(gate.DNS_SERVER, "1.1.1.1")
+            gate.set_dns_server(None)
+            self.assertEqual(gate._dns_args(), [])
+        finally:
+            gate.DNS_SERVER = original
+
+    def test_pr33_network_options_helper(self):
+        import security.gate as gate
+        docker_args, trivy_args = gate.trivy_network_options(
+            dns="1.0.0.1", db_repository="ghcr.io/aquasecurity/trivy-db:2",
+            skip_db_update=True)
+        self.assertEqual(docker_args, ["--dns", "1.0.0.1"])
+        self.assertEqual(trivy_args, [
+            "--db-repository", "ghcr.io/aquasecurity/trivy-db:2",
+            "--skip-db-update"])
+
+    def test_db_download_injects_dns_override(self):
+        import security.gate as gate
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("security.gate.subprocess.run") as mocked:
+                mocked.return_value = MagicMock(
+                    returncode=1, stdout="", stderr="download failed")
+                try:
+                    gate.ensure_trivy_db(Path(tmp), dns_server="1.1.1.1")
+                except TrivyScannerError:
+                    pass
+            self.assertTrue(mocked.called)
+            cmd = mocked.call_args[0][0]
+            self.assertIn("--dns", cmd)
+            self.assertEqual(cmd[cmd.index("--dns") + 1], "1.1.1.1")
+            self.assertIn("--db-repository", cmd)
+            self.assertEqual(
+                cmd[cmd.index("--db-repository") + 1],
+                "ghcr.io/aquasecurity/trivy-db:2")
+
+
 class SecurityGateIntegrationTestCase(unittest.TestCase):
     """Integration tests that run the actual Trivy scanner.
 
-    These tests require Docker and the secure-container-sandbox:v1 image.
-    They are skipped if Docker or the image is unavailable.
+    These tests require Docker and the image named by ``DEFAULT_IMAGE``
+    (``secure-container-sandbox:v5``). They are skipped if Docker or the
+    image is unavailable.
     """
 
     @classmethod
     def setUpClass(cls):
-        """Check if Docker is available."""
-        try:
-            subprocess.run(["docker", "info"], capture_output=True, timeout=10)
-            cls.docker_available = True
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            cls.docker_available = False
+        cls.docker_available = docker_available()
 
     def _image_exists(self, image_ref):
         result = subprocess.run(
             ["docker", "images", "--format", "{{.Repository}}:{{.Tag}}"],
-            capture_output=True, text=True,
-        )
-        return image_ref in result.stdout
+            capture_output=True, text=True, timeout=30)
+        return result.returncode == 0 and image_ref in result.stdout
 
     def test_docker_is_available(self):
-        """Verify Docker daemon is reachable."""
         if not self.docker_available:
-            self.skipTest("Docker is not available")
-        self.assertTrue(True)
+            self.skipTest("Docker daemon is not reachable")
+        self.assertTrue(docker_available())
 
     def test_trivy_image_available(self):
-        """Verify the official Trivy container image is present."""
         if not self.docker_available:
-            self.skipTest("Docker is not available")
-        self.assertTrue(self._image_exists("aquasec/trivy:latest"))
+            self.skipTest("Docker daemon is not reachable")
+        self.assertTrue(self._image_exists(TRIVY_IMAGE))
 
     def test_project_image_available(self):
-        """Verify the Module 1 image exists."""
         if not self.docker_available:
-            self.skipTest("Docker is not available")
+            self.skipTest("Docker daemon is not reachable")
         self.assertTrue(self._image_exists(DEFAULT_IMAGE))
 
-    def test_real_scan_produces_valid_report(self):
-        """Run a real Trivy scan and verify the JSON report is valid."""
+    def test_real_scan_produces_valid_report_and_decision(self):
         if not self.docker_available:
-            self.skipTest("Docker is not available")
+            self.skipTest("Docker daemon is not reachable")
         if not self._image_exists(DEFAULT_IMAGE):
             self.skipTest(f"{DEFAULT_IMAGE} not built")
-        exit_code, json_output, stderr_log = run_trivy_scan(
-            image=DEFAULT_IMAGE,
-            severity=["CRITICAL", "HIGH"],
-        )
-        self.assertIn(exit_code, [0, 1])
-        self.assertTrue(json_output.strip())
-        report = json.loads(json_output)
-        self.assertIn("Results", report)
+        try:
+            scan = scan_image(DEFAULT_IMAGE)
+        except (TrivyScannerError, TrivyReportError,
+                subprocess.TimeoutExpired) as exc:
+            detail = getattr(exc, "stderr", "") or str(exc)
+            self.fail("Real Trivy scan failed: " +
+                      sanitize_diagnostics(str(detail))[:1000])
+        self.assertIn(scan["decision"], ("PASS", "BLOCK"))
+        self.assertIsInstance(scan["report"], dict)
+        self.assertIn("Results", scan["report"])
+        self.assertEqual(scan["decision"] == "PASS", scan["pass"])
+        self.assertEqual(
+            scan["pass"], evaluate_report(scan["report"])["pass"])
 
-    def test_real_image_has_high_or_critical_vulns(self):
-        """The current image has HIGH vulns — gate blocks (exit code 1).
-
-        This demonstrates the BLOCK path with a real scan. If the image
-        is later fixed to remove all HIGH/CRITICAL vulns, update this
-        test accordingly.
-        """
+    def test_real_scan_does_not_accept_empty_json(self):
         if not self.docker_available:
-            self.skipTest("Docker is not available")
+            self.skipTest("Docker daemon is not reachable")
         if not self._image_exists(DEFAULT_IMAGE):
             self.skipTest(f"{DEFAULT_IMAGE} not built")
-        exit_code, json_output, stderr_log = run_trivy_scan(
-            image=DEFAULT_IMAGE,
-            severity=["CRITICAL", "HIGH"],
-        )
-        self.assertEqual(exit_code, 1)
-        report = json.loads(json_output)
-        result = evaluate_report(report)
-        self.assertFalse(result["pass"])
-        self.assertGreater(result["total_vulns"], 0)
+        exit_code, json_output, diagnostics = run_trivy_scan(
+            image=DEFAULT_IMAGE, severity=["CRITICAL", "HIGH"])
+        self.assertIn(exit_code, (0, 1), sanitize_diagnostics(diagnostics))
+        self.assertTrue(json_output.strip(),
+                        "Trivy produced no JSON: " +
+                        sanitize_diagnostics(diagnostics)[:1000])
+        self.assertIn("Results", parse_trivy_report(json_output))
 
     def test_synthetic_pass_demonstrates_gate_logic(self):
         """Demonstrate the PASS path via synthetic report (controlled test).

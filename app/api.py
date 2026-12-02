@@ -1,17 +1,18 @@
 """Dashboard API for the Secure Container Sandbox.
 
-Phase 1 read-only endpoints, Phase 6 (AWS observability) server-side endpoints,
-and Phase 7 hardening (auth + rate limiting + exact-origin CORS + access
+Phase 1 read-only endpoints, Phase 2 supply-chain/audit endpoints, and
+Phase 7 hardening (auth + rate limiting + exact-origin CORS + access
 logging) - see docs/WEBSITE_INTEGRATION_PLAN.md.
+
+All data is served from local files and local commands. There is no cloud
+provider integration: the API never contacts AWS or any other remote
+service, and it never requires cloud credentials to start.
 
 Safety boundaries (enforced by design of this module):
     - This module NEVER triggers Module 5 (automated response) or AI
-      analysis opportunistically. The only mutating actions are the explicit,
-      opt-in server-side POSTs that are protected by bearer-token
+      analysis opportunistically. The only mutating action is the explicit,
+      opt-in server-side POST that is protected by bearer-token
       authentication and rate limiting.
-    - AWS operations run ONLY server-side; the browser never contacts AWS and
-      never receives credentials. CloudWatch mirrors are redacted so no
-      credential ever reaches a response body.
     - No shell interpolation: every subprocess uses an argv list with
       shell=False semantics (the subprocess default) and a timeout.
     - No credentials are ever logged or returned. The access log never
@@ -24,19 +25,22 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from flask import Blueprint, current_app, g, jsonify, request
+from flask import (Blueprint, current_app, g, jsonify, request,
+                   send_file)
 
-from security.gate import evaluate_report, run_trivy_scan
+from security.gate import evaluate_report, run_trivy_scan, sanitize_diagnostics
 
 # ---------------------------------------------------------------------------
 # Paths and limits (paths are never exposed verbatim in responses)
@@ -44,7 +48,6 @@ from security.gate import evaluate_report, run_trivy_scan
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ALERT_LOG = PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl"
 INCIDENT_LOG = PROJECT_ROOT / "monitoring" / "incidents" / "incident-log.jsonl"
-AWS_ENV_FILE = PROJECT_ROOT / "monitoring" / "aws" / ".env"
 
 SERVICE = "Secure Container Sandbox"
 API_VERSION = "1.0.0-phase1-read-only"
@@ -59,8 +62,27 @@ MAX_LIMIT = 200
 # bearer token. `request.path` includes the /api prefix.
 MUTATING_ROUTES = {
     ("/api/security/scan", "POST"),
-    ("/api/aws/sync", "POST"),
+    ("/api/r2/sync", "POST"),
 }
+
+# Reads that expose evidence inventory or raw evidence bytes. These are
+# still GETs, but require the same bearer token as mutations so that the
+# local dashboard (which holds no token) cannot enumerate evidence.
+PROTECTED_GET_PREFIXES = (
+    "/api/r2/objects",
+    "/api/r2/download",
+    "/api/r2/pending",
+)
+
+# Routes expensive enough to consume the write budget instead of the read
+# budget (downloads and synchronization are not cheap status polls).
+EXPENSIVE_ROUTE_PREFIXES = (
+    "/api/r2/download",
+)
+
+# Content-addressed object keys only. No traversal, absolute paths, query
+# strings, or arbitrary project files.
+R2_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,511}$")
 
 # Rate limiting (fixed window, stdlib only). Limits are re-read from the
 # environment on every request so tests/deploys can tune them at runtime.
@@ -74,6 +96,11 @@ DEFAULT_ACCESS_LOG = PROJECT_ROOT / "logs" / "api-access.jsonl"
 
 # Module-level rate-limit buckets: {key: {"start": ts, "count": int}}.
 RATE_LIMIT_BUCKETS = {}
+# Hard cap on bucket count so a client cannot exhaust memory by sending
+# endless unique bearer tokens / source addresses. When the cap is hit the
+# oldest buckets are evicted (rate limiting then continues for the newest).
+RATE_LIMIT_MAX_BUCKETS = 10_000
+_LAST_RATE_CLEANUP = 0.0
 
 SECURITY_SCAN_REPORT = PROJECT_ROOT / "security" / "reports" / "vulnerability-report.json"
 AI_ANALYSIS_LOG = PROJECT_ROOT / "monitoring" / "analysis" / "analysis-log.jsonl"
@@ -86,6 +113,12 @@ ALLOWED_SEVERITIES = {"CRITICAL", "ERROR", "WARNING", "NOTICE",
 # Sandbox workload scope - mirrors the Module 5 / Module 3 identifiers.
 SANDBOX_NAMESPACE = "secure-container-sandbox"
 SANDBOX_DEPLOYMENT = "secure-container-sandbox"
+
+# In-cluster read-only fallback for the optional /api/sandbox diagnostic.
+# Uses the mounted ServiceAccount token and the existing read-only RBAC;
+# no extra permissions and no new binary are required.
+_K8S_API = "https://kubernetes.default.svc"
+_SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 
 # Module 3 security controls (same check set as the existing response
 # verification in monitoring/response.py; read here for display only).
@@ -190,13 +223,25 @@ def module_status():
     Status values:
         implemented - the module's code/config files are present
         missing     - expected files are absent
-    Runtime liveness (cluster, Falco, AWS) is reported separately and
-    only when actually verifiable.
+    Runtime liveness (cluster, Falco) is reported separately and only when
+    actually verifiable. All evidence retention is local to this host.
     """
     try:
         sandbox_live = get_sandbox_status()["available"]
     except Exception:  # noqa: BLE001 - never fail the whole modules report
         sandbox_live = False
+
+    # Optional Cloudflare R2 mirror. This is a cheap, side-effect-free
+    # summary: it never probes the network and never exposes credentials.
+    try:
+        from r2_archive.status import quick_status as _r2_quick_status
+        mirror = _r2_quick_status()
+    except Exception:  # noqa: BLE001 - the mirror is optional
+        mirror = None
+
+    mirror_uploads = int(mirror["metrics"]["uploaded_objects"]) if mirror else 0
+    mirror_verified = int(mirror["metrics"]["verified_objects"]) if mirror else 0
+    mirror_active = bool(mirror and mirror["enabled"] and mirror["configured"])
 
     return [
         {"id": 1, "name": "Containerization",
@@ -226,12 +271,27 @@ def module_status():
          "incident_log_available": INCIDENT_LOG.is_file(),
          "runtime_verified": None,
          "note": "deterministic enforcement; not triggerable via this API"},
-        {"id": 6, "name": "Cloud Integration (AWS archival)",
-         "status": "implemented" if _exists("scripts", "sync-to-aws.sh") and
-                   _exists("monitoring", "aws", "iam-policy.json") else
-                   "missing",
-         "aws_configured": aws_status()["configured"],
-         "runtime_verified": None},
+        {"id": 6, "name": "Local Evidence Archive",
+         "status": "implemented" if _exists("monitoring", "alerts") and
+                   _exists("monitoring", "incidents") and
+                   _exists("docs", "reports") else "missing",
+         "local_only": mirror_uploads == 0,
+         "cloud_archival": mirror_verified > 0,
+         "offhost_mirror": "cloudflare_r2" if mirror_active else None,
+         "mirror_state": (mirror["state"] if mirror else "unavailable"),
+         "artifacts": {
+             "alerts": ALERT_LOG.is_file(),
+             "incidents": INCIDENT_LOG.is_file(),
+             "ai_analysis": AI_ANALYSIS_LOG.is_file(),
+             "reports": AI_REPORTS_DIR.is_dir(),
+         },
+         "runtime_verified": None,
+         "note": (
+             "local files remain authoritative; optional Cloudflare R2 "
+             "mirror state: {}".format(mirror["state"])
+             if mirror_active else
+             "artifacts stay on the local filesystem; no cloud upload "
+             "or off-host archival is configured")},
         {"id": 7, "name": "AI-Assisted Security Analysis",
          "status": "implemented" if _exists("ai", "analysis.py") else
                    "missing",
@@ -243,11 +303,54 @@ def module_status():
 # ---------------------------------------------------------------------------
 # Sandbox (Module 3) - read-only kubectl inspection
 # ---------------------------------------------------------------------------
+def _kube_api_get(path, timeout):
+    """GET a read-only Kubernetes API path using the mounted ServiceAccount."""
+    token_file = _SA_DIR / "token"
+    if not token_file.is_file():
+        return None, "kubectl_not_available"
+    try:
+        token = token_file.read_text(encoding="utf-8").strip()
+        ca_file = _SA_DIR / "ca.crt"
+        context = ssl.create_default_context(
+            cafile=str(ca_file) if ca_file.is_file() else None)
+        req = urllib.request.Request(
+            _K8S_API + path,
+            headers={"Authorization": "Bearer " + token,
+                     "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace")), None
+    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        return None, "cluster_unreachable"
+
+
+def _read_kube_api(args, timeout):
+    """Translate the three read-only kubectl calls used by /api/sandbox."""
+    if args[:2] == ["get", "namespace"]:
+        data, err = _kube_api_get("/api/v1/namespaces/" + args[2], timeout)
+        return (json.dumps(data) if data is not None else None), err
+    if args[:2] == ["get", "deployment"]:
+        ns = args[args.index("-n") + 1] if "-n" in args else SANDBOX_NAMESPACE
+        name = args[2]
+        data, err = _kube_api_get(
+            "/apis/apps/v1/namespaces/{}/deployments/{}".format(ns, name),
+            timeout)
+        return (json.dumps(data) if data is not None else None), err
+    if args[:2] == ["get", "pods"]:
+        ns = args[args.index("-n") + 1] if "-n" in args else SANDBOX_NAMESPACE
+        data, err = _kube_api_get("/api/v1/namespaces/{}/pods".format(ns),
+                                  timeout)
+        return (json.dumps(data) if data is not None else None), err
+    return None, "kubectl_not_available"
+
+
 def _run_kubectl(args, timeout=10):
     """Run a read-only kubectl command. Returns (stdout, error_code)."""
     kubectl = shutil.which("kubectl")
     if kubectl is None:
-        return None, "kubectl_not_available"
+        # Supported fallback: read the same objects through the Kubernetes
+        # API using the mounted read-only ServiceAccount. No shell, no new
+        # permissions, and no credential is logged or returned.
+        return _read_kube_api(args, timeout)
     try:
         proc = subprocess.run([kubectl, *args], capture_output=True,
                               text=True, timeout=timeout)
@@ -373,247 +476,6 @@ def _probe_app_health(url="http://localhost:5000/health", timeout=3):
 
 
 # ---------------------------------------------------------------------------
-# AWS (Module 6) - configuration presence ONLY; values are never returned
-# ---------------------------------------------------------------------------
-AWS_CONFIG_KEYS = ("AWS_BUCKET", "AWS_REGION", "AWS_PROFILE",
-                   "AWS_LOG_GROUP", "AWS_SYNC_DRY_RUN")
-
-
-def aws_status(env_file=None):
-    """Report AWS integration status without exposing any credential.
-
-    Only presence booleans for known variable names are reported. The
-    .env file contents (values) are parsed and immediately discarded.
-    """
-    env_file = Path(env_file) if env_file is not None else AWS_ENV_FILE
-    present = {}
-    if env_file.is_file():
-        try:
-            for line in env_file.read_text(encoding="utf-8",
-                                           errors="replace").splitlines():
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _, value = line.partition("=")
-                key = key.strip()
-                if key in AWS_CONFIG_KEYS:
-                    # Record only whether a non-empty value exists.
-                    present[key] = bool(value.strip())
-        except OSError:
-            pass
-
-    cli_installed = shutil.which("aws") is not None
-    configured = bool(present.get("AWS_BUCKET")) and \
-        bool(present.get("AWS_REGION"))
-
-    return {
-        "configured": configured,
-        "cli_installed": cli_installed,
-        "variables_set": {key: present.get(key, False)
-                          for key in AWS_CONFIG_KEYS},
-        "log_group_default": "/secure-container-sandbox/security",
-        "note": "AWS is archival/observability only (Module 6); this status "
-                "endpoint reports configuration presence only and never "
-                "returns credentials. AWS calls happen only server-side via "
-                "POST /api/aws/sync and GET /api/aws/logs",
-    }
-
-
-# ---------------------------------------------------------------------------
-# AWS (Module 6) state management. The existing sync script and its
-# least-privilege IAM policy are used unchanged. All subprocess calls use argv
-# lists (no shell) with timeouts; the browser never contacts AWS or receives
-# credentials.
-# ---------------------------------------------------------------------------
-AWS_SYNC_SCRIPT = PROJECT_ROOT / "scripts" / "sync-to-aws.sh"
-AWS_LOG_GROUP_DEFAULT = "/secure-container-sandbox/security"
-
-# Credential-shaped patterns masked in any CloudWatch mirror surfaced in a
-# response body. Only masks - never invents or rewrites real data.
-_AWS_ACCESS_KEY_RE = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
-_AWS_SECRET_ASSIGN_RE = re.compile(
-    r"(?i)(aws_secret_access_key\s*[=:]\s*)[^\s,\"}]+")
-_URL_CRED_RE = re.compile(r"(?i)(https?://)[^/@\s:]+:[^/@\s]+@")
-
-
-def _load_aws_env(env_file=None):
-    """Read monitoring/aws/.env into a dict, used ONLY server-side.
-
-    Values are consumed locally (e.g. to build AWS CLI argv lists) and are
-    never placed in any response body.
-    """
-    env_file = Path(env_file) if env_file is not None else AWS_ENV_FILE
-    values = {}
-    if env_file.is_file():
-        try:
-            for line in env_file.read_text(encoding="utf-8",
-                                           errors="replace").splitlines():
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _, value = line.partition("=")
-                key = key.strip()
-                if key in AWS_CONFIG_KEYS:
-                    values[key] = value.strip()
-        except OSError:
-            pass
-    return values
-
-
-def _find_aws_cli():
-    """Locate the AWS CLI binary (server-side, never exposed)."""
-    return shutil.which("aws")
-
-
-def _run_argv(args, timeout):
-    """Run a command as an argv list (shell=False semantics).
-
-    Returns (returncode, stdout, stderr). Never interpolates a shell string,
-    so no user- or config-derived value can be interpreted as shell syntax.
-    """
-    try:
-        proc = subprocess.run(args, capture_output=True, text=True,
-                              timeout=timeout)
-        return proc.returncode, proc.stdout, proc.stderr
-    except FileNotFoundError:
-        return 127, "", "executable not found"
-    except OSError:
-        return 126, "", "execution failed"
-    except subprocess.TimeoutExpired:
-        return 124, "", "timeout"
-
-
-def _redact_credential_tokens(text):
-    """Mask obvious credential-shaped substrings in mirrored log messages.
-
-    Only masks; never invents or rewrites real data. Keeps surfaced
-    CloudWatch entries safe to render in a browser.
-    """
-    if not isinstance(text, str):
-        return ""
-    masked = _AWS_ACCESS_KEY_RE.sub("[REDACTED]", text)
-    masked = _AWS_SECRET_ASSIGN_RE.sub(
-        lambda m: m.group(1) + "[REDACTED]", masked)
-    masked = _URL_CRED_RE.sub(lambda m: m.group(1) + "[REDACTED]@", masked)
-    return masked
-
-
-def run_aws_sync(dry_run=True, timeout=180):
-    """Execute the existing Module 6 archival sync script, server-side only.
-
-    Invoked as an argv list (no shell). The script itself loads
-    monitoring/aws/.env and resolves the local AWS CLI credential chain.
-    Returns only a sanitised structural summary - never credentials and never
-    the raw script stdout (which may echo .env config values such as the
-    bucket/region names).
-    """
-    if not AWS_SYNC_SCRIPT.is_file():
-        return {"ok": False, "error": "sync_script_missing",
-                "dry_run": dry_run}
-    bash = shutil.which("bash") or shutil.which("sh")
-    if bash is None:
-        return {"ok": False, "error": "shell_unavailable", "dry_run": dry_run}
-    if not dry_run and not aws_status().get("configured"):
-        return {"ok": False, "error": "not_configured", "dry_run": dry_run,
-                "note": "AWS_BUCKET and AWS_REGION must be set for a real "
-                        "sync; use dry_run to plan."}
-
-    args = [bash, str(AWS_SYNC_SCRIPT)]
-    if dry_run:
-        args.append("--dry-run")
-
-    code, out, _err = _run_argv(args, timeout)
-    if code == 124:
-        return {"ok": False, "error": "sync_timeout", "dry_run": dry_run}
-    if code != 0:
-        return {"ok": False, "error": "sync_failed", "dry_run": dry_run,
-                "exit_code": code}
-    if "No artifacts to sync" in out:
-        return {"ok": True, "dry_run": dry_run, "result": "no_artifacts",
-                "exit_code": code}
-    return {"ok": True, "dry_run": dry_run,
-            "result": "planned" if dry_run else "synced",
-            "exit_code": code}
-
-
-def read_aws_logs(limit=DEFAULT_LIMIT, log_group=None, timeout=25):
-    """Server-side read of mirrored CloudWatch Logs (observability only).
-
-    Uses the AWS CLI (same local credential chain and least-privilege IAM
-    policy as the sync script): DescribeLogStreams then GetLogEvents. Only
-    events the CLI actually returns are surfaced; when AWS is not configured
-    or unreachable the result is available=False with zero records - real
-    data is never fabricated.
-    """
-    limit = max(1, min(int(limit), MAX_LIMIT))
-    values = _load_aws_env()
-    region = values.get("AWS_REGION")
-    if not region:
-        return {"available": False, "reason": "not_configured",
-                "count": 0, "records": [], "limit": limit}
-    profile = values.get("AWS_PROFILE")
-    resolved_group = log_group or values.get("AWS_LOG_GROUP") or \
-        AWS_LOG_GROUP_DEFAULT
-
-    aws_cli = _find_aws_cli()
-    if aws_cli is None:
-        return {"available": False, "reason": "aws_cli_missing",
-                "count": 0, "records": [], "limit": limit}
-
-    def _describe():
-        args = [aws_cli, "logs", "describe-log-streams",
-                "--log-group-name", resolved_group, "--region", region,
-                "--order-by", "LastEventTime", "--descending"]
-        if profile:
-            args += ["--profile", profile]
-        return _run_argv(args, timeout)
-
-    def _get_events(stream):
-        args = [aws_cli, "logs", "get-log-events",
-                "--log-group-name", resolved_group,
-                "--log-stream-name", stream, "--region", region,
-                "--limit", str(limit)]
-        if profile:
-            args += ["--profile", profile]
-        return _run_argv(args, timeout)
-
-    code, out, _ = _describe()
-    if code != 0:
-        return {"available": False, "reason": "logs_unreadable",
-                "count": 0, "records": [], "limit": limit}
-    try:
-        streams = json.loads(out).get("logStreams") or []
-    except json.JSONDecodeError:
-        return {"available": False, "reason": "invalid_aws_response",
-                "count": 0, "records": [], "limit": limit}
-    if not streams:
-        return {"available": True, "reason": "no_log_streams",
-                "count": 0, "records": [], "limit": limit}
-    stream_name = streams[0].get("logStreamName")
-    if not stream_name:
-        return {"available": False, "reason": "invalid_aws_response",
-                "count": 0, "records": [], "limit": limit}
-
-    code, out, _ = _get_events(stream_name)
-    if code != 0:
-        return {"available": False, "reason": "logs_unreadable",
-                "count": 0, "records": [], "limit": limit}
-    try:
-        raw = json.loads(out).get("events") or []
-    except json.JSONDecodeError:
-        return {"available": False, "reason": "invalid_aws_response",
-                "count": 0, "records": [], "limit": limit}
-
-    records = [
-        {"timestamp": ev.get("timestamp"),
-         "message": _redact_credential_tokens(ev.get("message", ""))}
-        for ev in raw[:limit]
-    ]
-    return {"available": True, "count": len(records),
-            "records": records, "limit": limit}
-
-
-# ---------------------------------------------------------------------------
 # Image reference validation
 # ---------------------------------------------------------------------------
 _IMAGE_REF_RE = re.compile(
@@ -715,50 +577,6 @@ def api_incidents():
                     "note": "read-only view of Module 5 audit records"})
 
 
-@api_bp.get("/aws/status")
-def api_aws_status():
-    """AWS integration status (configuration presence only)."""
-    return jsonify({"ok": True, **aws_status()})
-
-
-@api_bp.get("/aws/logs")
-def api_aws_logs():
-    """Server-side mirror of CloudWatch Logs (read-only observability).
-
-    Returns only events the AWS CLI actually retrieves; when AWS is not
-    configured or unreachable it returns available=False with no records.
-    Never returns credentials.
-    """
-    limit, err = _parse_limit(request.args.get("limit"))
-    if err:
-        return _error(err)
-    log_group = request.args.get("log_group") or None
-    result = read_aws_logs(limit=limit, log_group=log_group)
-    return jsonify({"ok": True, **result})
-
-
-@api_bp.post("/aws/sync")
-def api_aws_sync():
-    """Trigger the existing Module 6 archival sync, server-side only.
-
-    The browser never contacts AWS and never receives credentials. Accepts
-    an optional JSON body {"dry_run": bool}; dry-run performs zero AWS calls.
-    """
-    if not request.is_json:
-        return _error("Content-Type must be application/json", 415)
-    body = request.get_json(silent=True)
-    if not isinstance(body, dict):
-        return _error("Request body must be a JSON object", 400)
-    dry_run = bool(body.get("dry_run", False))
-    result = run_aws_sync(dry_run=dry_run)
-    if not result.get("ok"):
-        status = 503 if result.get("error") in (
-            "sync_script_missing", "shell_unavailable", "not_configured") \
-            else 502
-        return jsonify(result), status
-    return jsonify(result), 200
-
-
 @api_bp.get("/security/scan")
 def api_security_scan():
     """Latest Trivy vulnerability report (read-only; does not trigger a scan)."""
@@ -794,6 +612,22 @@ def api_security_scan_post():
     if not valid:
         return _error(err, 400)
 
+    # Honest capability check: the container runs with a read-only root
+    # filesystem and no Docker socket, so an in-cluster scan cannot work.
+    # Fail with a clear 503 instead of a 500 from a failed mkdir/write.
+    report_dir = SECURITY_SCAN_REPORT.parent
+    try:
+        report_dir.mkdir(parents=True, exist_ok=True)
+        if not os.access(report_dir, os.W_OK):
+            raise PermissionError("report directory is not writable")
+    except OSError:
+        return jsonify({
+            "ok": False, "error": "scan_unavailable",
+            "detail": "The scan workspace is read-only (running inside the "
+                      "hardened container). Run the scan on the host.",
+            "image": image, "result": "unavailable"
+        }), 503
+
     try:
         exit_code, json_output, stderr_log = run_trivy_scan(image=image)
     except FileNotFoundError:
@@ -801,6 +635,12 @@ def api_security_scan_post():
             "ok": False, "error": "dependency_unavailable",
             "detail": "Docker is not installed or not on PATH",
             "image": image, "result": "error"
+        }), 503
+    except OSError as exc:
+        return jsonify({
+            "ok": False, "error": "scan_unavailable",
+            "detail": "The scan workspace is not writable: %s" % exc,
+            "image": image, "result": "unavailable"
         }), 503
     except subprocess.TimeoutExpired:
         return jsonify({
@@ -812,7 +652,8 @@ def api_security_scan_post():
     if exit_code == 2 or (not json_output.strip() and exit_code != 0):
         return jsonify({
             "ok": False, "error": "scan_failed",
-            "detail": stderr_log.strip() if stderr_log.strip() else "Trivy returned a non-success exit code",
+            "detail": (sanitize_diagnostics(stderr_log) if stderr_log.strip()
+                       else "Trivy returned a non-success exit code"),
             "image": image, "result": "error"
         }), 502
 
@@ -914,8 +755,6 @@ def api_config():
             "trigger_response": False,
             "trigger_scan": False,
             "trigger_ai": False,
-            "aws_operations": True,
-            "aws_observability": True,
         },
         "boundaries": {
             "module5": "deterministic enforcement remains authoritative; "
@@ -947,6 +786,20 @@ def _admin_token():
 def _is_mutating_route():
     """True when the current request targets a mutating endpoint."""
     return (request.path, request.method) in MUTATING_ROUTES
+
+
+def _is_protected_read():
+    """True for evidence inventory/download GETs that require a token."""
+    return (request.method == "GET"
+            and any(request.path.startswith(prefix)
+                    for prefix in PROTECTED_GET_PREFIXES))
+
+
+def _is_expensive_route():
+    """True for routes that consume the smaller write rate-limit budget."""
+    return (request.method in ("POST", "GET")
+            and any(request.path.startswith(prefix)
+                    for prefix in EXPENSIVE_ROUTE_PREFIXES))
 
 
 def _check_auth():
@@ -998,12 +851,35 @@ def _rate_limits_from_env():
     return max(1, reads), max(1, writes)
 
 
+def _client_ip():
+    """Best-effort client address for rate limiting and access logging.
+
+    Behind a reverse proxy every request arrives from the proxy, so the
+    per-IP budget would be shared by all clients. Set SCS_TRUST_PROXY=1
+    only when a trusted proxy sets X-Forwarded-For; the first hop is then
+    used. The default trusts nothing (never spoofable by a direct client).
+    """
+    if os.environ.get("SCS_TRUST_PROXY", "0").lower() not in (
+            "0", "false", "no", "off"):
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        if forwarded:
+            return forwarded.split(",")[0].strip() or "0.0.0.0"
+    return str(request.remote_addr or "0.0.0.0")
+
+
 def _rate_limit_key():
-    """Key by token when authenticated (shared token = shared bucket), else IP."""
+    """Key by token when present (shared token = shared bucket), else IP.
+
+    The token is hashed so the process never retains a credential in
+    memory (or in a crash dump) as a dictionary key. Unverified tokens
+    still get separate buckets; the bucket cap below bounds the cost.
+    """
     header = request.headers.get("Authorization", "")
     if header.startswith("Bearer "):
-        return "auth:" + header[len("Bearer "):].strip()
-    return "ip:" + str(request.remote_addr or "0.0.0.0")
+        token = header[len("Bearer "):].strip()
+        digest = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+        return "auth:" + digest[:32]
+    return "ip:" + _client_ip()
 
 
 def _expire_rate_buckets(now):
@@ -1012,27 +888,44 @@ def _expire_rate_buckets(now):
              if now - v["start"] >= RATE_LIMIT_WINDOW_SECONDS]
     for k in stale:
         RATE_LIMIT_BUCKETS.pop(k, None)
+    if len(RATE_LIMIT_BUCKETS) > RATE_LIMIT_MAX_BUCKETS:
+        # Under a key-flooding attack, evict the oldest buckets down to
+        # half the cap so eviction is amortised across many requests.
+        ordered = sorted(RATE_LIMIT_BUCKETS.items(),
+                         key=lambda item: item[1]["start"])
+        for key, _ in ordered[:len(ordered) - RATE_LIMIT_MAX_BUCKETS // 2]:
+            RATE_LIMIT_BUCKETS.pop(key, None)
 
 
 def _check_rate_limit():
     """Increment and enforce the fixed-window limit. True when exceeded."""
     if not _rate_limit_enabled():
         return False
+    global _LAST_RATE_CLEANUP
     now = time.time()
     reads, writes = _rate_limits_from_env()
-    limit = writes if _is_mutating_route() else reads
-    bucket = RATE_LIMIT_BUCKETS.get(_rate_limit_key())
+    limit = (writes if (_is_mutating_route() or _is_expensive_route())
+             else reads)
+    key = _rate_limit_key()
+    bucket = RATE_LIMIT_BUCKETS.get(key)
     if bucket is None or now - bucket["start"] >= RATE_LIMIT_WINDOW_SECONDS:
         bucket = {"start": now, "count": 0}
-        RATE_LIMIT_BUCKETS[_rate_limit_key()] = bucket
+        RATE_LIMIT_BUCKETS[key] = bucket
     bucket["count"] += 1
-    _expire_rate_buckets(now)
+    # Prune at most once per second (or immediately when the cap is hit);
+    # pruning on every request made the limiter O(n) under load.
+    if (now - _LAST_RATE_CLEANUP >= 1.0
+            or len(RATE_LIMIT_BUCKETS) > RATE_LIMIT_MAX_BUCKETS):
+        _LAST_RATE_CLEANUP = now
+        _expire_rate_buckets(now)
     return bucket["count"] > limit
 
 
 def _reset_rate_limits():
     """Clear all rate-limit buckets (used by tests and manual resets)."""
+    global _LAST_RATE_CLEANUP
     RATE_LIMIT_BUCKETS.clear()
+    _LAST_RATE_CLEANUP = 0.0
 
 
 def _preflight_response(origin):
@@ -1072,7 +965,7 @@ def _write_access_log(status):
             "path": request.path,
             "status": status,
             "duration_ms": duration_ms,
-            "client": _hash_ip(request.remote_addr),
+            "client": _hash_ip(_client_ip()),
             "auth": bool(getattr(g, "_auth_ok", False)),
             "rate_limited": bool(getattr(g, "_rate_limited", False)),
         }
@@ -1103,12 +996,14 @@ def _api_guard():
         resp.headers["Retry-After"] = str(int(RATE_LIMIT_WINDOW_SECONDS))
         return resp
 
-    if _is_mutating_route():
+    if _is_mutating_route() or _is_protected_read():
         denied = _check_auth()
         if denied is not None:
             return denied
+        # Only a genuinely token-authenticated mutating request is marked.
+        # Open read-only GETs stay "anonymous" in the audit log.
+        g._auth_ok = True
 
-    g._auth_ok = True
     return None
 
 
@@ -1145,18 +1040,18 @@ def _is_loopback_http_origin(origin):
 def _origin_allowed(origin):
     """Exact-origin CORS decision.
 
-    Allowed when the origin is in the SCS_CORS_ORIGINS allow-list, or when
-    it is a loopback HTTP origin (used by the local static preview of
-    /website/ without listing ephemeral dev-server ports). Loopback support
-    can be disabled with SCS_CORS_DEV_LOOPBACK=0. Never a wildcard; only
-    the local loopback interface ever matches, and every mutating endpoint
-    still requires its bearer token regardless of origin.
+    Allowed when the origin is in the SCS_CORS_ORIGINS allow-list. The
+    loopback convenience exception is OFF by default and must be enabled
+    explicitly with SCS_CORS_DEV_LOOPBACK=1 (local static preview only).
+    Never a wildcard; only the local loopback interface ever matches, and
+    every mutating endpoint still requires its bearer token regardless of
+    origin.
     """
     if not origin:
         return False
     if origin in _allowed_origins():
         return True
-    if os.environ.get("SCS_CORS_DEV_LOOPBACK", "1").lower() in (
+    if os.environ.get("SCS_CORS_DEV_LOOPBACK", "0").lower() in (
             "0", "false", "no", "off"):
         return False
     return _is_loopback_http_origin(origin)
@@ -1488,6 +1383,230 @@ def api_image_signing_verify():
     key = request.args.get("key")
     result = verify_image(image, key=key)
     return jsonify({"ok": result.get("verified", False), **result})
+
+
+# ---------------------------------------------------------------------------
+# Cloudflare R2 evidence mirror (additive; optional and local-first)
+# ---------------------------------------------------------------------------
+# Status/stats are safe read-only endpoints. Inventory, raw evidence
+# downloads and manual synchronization require the bearer token because
+# they expose evidence or trigger writes. The integration is inert until
+# the operator configures credentials; the Kubernetes pod cannot reach R2
+# (egress is default-deny), so these endpoints are served by the host-side
+# Flask process and the host scheduler.
+def _r2_error(code, status=503, detail=None, **extra):
+    payload = {"ok": False, "error": code}
+    if detail:
+        payload["detail"] = detail
+    payload.update(extra)
+    return jsonify(payload), status
+
+
+def _r2_bool_arg(name, default=False):
+    raw = request.args.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+@api_bp.get("/r2/status")
+def api_r2_status():
+    try:
+        from r2_archive.config import load_config
+        from r2_archive.status import build_status
+        limit, limit_error = _parse_limit(request.args.get("limit"))
+        if limit_error:
+            return _r2_error("invalid_limit", 400, detail=limit_error)
+        payload = build_status(
+            load_config(), probe=_r2_bool_arg("probe"),
+            inventory=_r2_bool_arg("inventory"),
+            inventory_limit=limit or 50)
+    except Exception:  # noqa: BLE001 - never expose an internal traceback
+        return _r2_error("r2_status_unavailable", 503)
+    return jsonify({"ok": True, **payload})
+
+
+@api_bp.get("/r2/health")
+def api_r2_health():
+    try:
+        from r2_archive.config import load_config
+        from r2_archive.status import build_status
+        payload = build_status(load_config(), probe=True)
+    except Exception:  # noqa: BLE001
+        return _r2_error("r2_health_unavailable", 503)
+    connection = payload.get("connection", {})
+    status_code = 200 if connection.get("ok") in (True, None) else 503
+    body = dict(payload)
+    body["ok"] = bool(connection.get("ok"))
+    return jsonify(body), status_code
+
+
+@api_bp.get("/r2/stats")
+def api_r2_stats():
+    try:
+        from r2_archive.config import load_config
+        from r2_archive.status import build_status
+        payload = build_status(load_config())
+    except Exception:  # noqa: BLE001
+        return _r2_error("r2_stats_unavailable", 503)
+    return jsonify({
+        "ok": True,
+        "state": payload.get("state"),
+        "integration": payload.get("integration"),
+        "connection": payload.get("connection"),
+        "scheduler": payload.get("scheduler"),
+        "sync": payload.get("sync"),
+        "metrics": payload.get("metrics"),
+        "categories": payload.get("categories"),
+        "local": payload.get("local"),
+        "retention": payload.get("retention"),
+    })
+
+
+@api_bp.get("/r2/objects")
+def api_r2_objects():
+    limit, limit_error = _parse_limit(request.args.get("limit"))
+    if limit_error:
+        return _r2_error("invalid_limit", 400, detail=limit_error)
+    limit = limit or 100
+    source = (request.args.get("source") or "").strip().lower()
+    cursor = (request.args.get("cursor") or "").strip() or None
+    try:
+        from r2_archive.client import R2Error
+        from r2_archive.config import load_config
+        from r2_archive.status import list_local, list_remote
+        cfg = load_config()
+        if source == "remote":
+            try:
+                payload = list_remote(cfg, limit=limit, cursor=cursor)
+            except R2Error as error:
+                local = list_local(cfg, limit=limit)
+                return jsonify({
+                    "ok": True,
+                    "available": False,
+                    "source": "ledger_fallback",
+                    "reason": error.code,
+                    "objects": local["objects"],
+                    "count": local["count"],
+                    "total": local["total"],
+                    "next_cursor": None,
+                })
+        else:
+            offset = 0
+            try:
+                offset = max(0, int(request.args.get("offset", "0")))
+            except ValueError:
+                offset = 0
+            status = (request.args.get("status") or "").strip() or None
+            if status and status not in ("pending", "uploaded", "failed"):
+                return _r2_error("invalid_status", 400)
+            payload = list_local(cfg, limit=limit, offset=offset,
+                                 status=status)
+    except Exception:  # noqa: BLE001
+        return _r2_error("r2_inventory_unavailable", 503)
+    return jsonify({"ok": True, **payload})
+
+
+@api_bp.get("/r2/pending")
+def api_r2_pending():
+    try:
+        from r2_archive.config import load_config
+        from r2_archive.ledger import Ledger
+        cfg = load_config()
+        ledger = Ledger(Path(cfg.state_dir) / "r2-ledger.sqlite3")
+        pending = ledger.pending_objects(limit=100)
+        failed = ledger.failed_objects(limit=100)
+    except Exception:  # noqa: BLE001
+        return _r2_error("r2_pending_unavailable", 503)
+
+    def _safe(row):
+        return {
+            "key": row["key"],
+            "sha256": row["sha256"][:16] + "...",
+            "size": row["size"],
+            "category": row["category"],
+            "status": row["status"],
+            "attempts": row["attempts"],
+            "last_error": row["last_error"],
+            "created_at": row["created_at"],
+        }
+
+    return jsonify({
+        "ok": True,
+        "pending": [_safe(row) for row in pending],
+        "failed": [_safe(row) for row in failed],
+        "pending_count": len(pending),
+        "failed_count": len(failed),
+    })
+
+
+@api_bp.get("/r2/download")
+def api_r2_download():
+    key = (request.args.get("key") or "").strip()
+    if (not key or not R2_KEY_RE.match(key) or ".." in key
+            or key.startswith("/")):
+        return _r2_error("invalid_key", 400)
+    try:
+        from r2_archive.client import R2Error, build_client
+        from r2_archive.config import load_config
+        from r2_archive.integrity import sha256_bytes
+        from r2_archive.ledger import Ledger
+        cfg = load_config()
+        if not cfg.enabled or not cfg.configured:
+            return _r2_error("not_configured", 503)
+        row = Ledger(Path(cfg.state_dir) / "r2-ledger.sqlite3").get(
+            cfg.bucket, key)
+        if row is None and not cfg.download_remote:
+            return _r2_error(
+                "key_not_allowed", 403,
+                detail="only ledger-known evidence can be downloaded")
+        client = build_client(cfg)
+        data = client.read_all(key, max_bytes=cfg.max_file_bytes)
+        expected = row["sha256"] if row else ""
+        content_type = (row["content_type"] if row
+                        else "application/octet-stream")
+        if not expected:
+            stat = client.stat(key)
+            metadata = getattr(stat, "metadata", {}) or {}
+            expected = (metadata.get("x-amz-meta-sha256")
+                        or metadata.get("X-Amz-Meta-Sha256") or "")
+        if expected and sha256_bytes(data) != expected:
+            return _r2_error("integrity_mismatch", 502,
+                             detail="downloaded content failed SHA-256")
+    except R2Error as error:
+        return _r2_error(error.code, 404 if error.code in (
+            "NoSuchKey", "NoSuchObject", "NotFound") else 503)
+    except Exception:  # noqa: BLE001
+        return _r2_error("r2_download_unavailable", 503)
+
+    filename = key.rsplit("/", 1)[-1] or "evidence.bin"
+    return send_file(io.BytesIO(data), mimetype=content_type,
+                     as_attachment=True, download_name=filename)
+
+
+@api_bp.post("/r2/sync")
+def api_r2_sync():
+    body = request.get_json(silent=True) or {}
+    mode = str(body.get("mode", "full")).strip().lower()
+    if mode not in ("full", "retry", "verify"):
+        return _r2_error("invalid_mode", 400)
+    try:
+        from r2_archive.config import load_config
+        from r2_archive.sync import run_sync
+        result = run_sync(config=load_config(), mode=mode)
+    except Exception:  # noqa: BLE001
+        return _r2_error("r2_sync_failed", 500)
+    if result.get("state") == "busy":
+        return jsonify({"ok": False, "error": "sync_in_progress",
+                        "result": result}), 409
+    if result.get("state") in ("disabled", "unconfigured"):
+        return jsonify({"ok": False, "error": result["state"],
+                        "result": result}), 503
+    if result.get("state") == "offline":
+        return jsonify({"ok": False, "error": "offline",
+                        "result": result}), 503
+    status = 200 if result.get("ok") else 502
+    return jsonify({"ok": bool(result.get("ok")), "result": result}), status
 
 
 def register_api(app):

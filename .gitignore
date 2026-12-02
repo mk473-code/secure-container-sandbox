@@ -57,6 +57,20 @@ security/reports/
 # Module 4: runtime monitoring generated artifacts
 monitoring/alerts/alert-log.jsonl
 monitoring/alerts/falco-stream.log
+monitoring/alerts/collector-heartbeat.json
+
+# Acceptance-run evidence directories (local verification output)
+monitoring/acceptance-*/
+
+# Layer: investigation cases and threat-intel match output (generated)
+monitoring/cases/
+monitoring/cases/*.lock
+monitoring/threatintel/matches.jsonl
+monitoring/threatintel/indicators/
+monitoring/threatintel/*.lock
+
+# Phase 2 local auth/FIM state (generated; never commit)
+monitoring/phase2/
 
 # Module 5: automated response generated artifacts
 monitoring/incidents/incident-log.jsonl
@@ -65,13 +79,34 @@ monitoring/incidents/incident-log.jsonl
 monitoring/analysis/
 ai/.secrets/
 
-# Module 6: AWS integration config (local credentials, never committed)
-monitoring/aws/.env
-monitoring/aws/.secrets/
-
 # Trivy vulnerability scan cache (downloaded DB, temp)
 .trivy-cache/
 
 # Phase 7: API access logs (generated artifacts, never committed)
 logs/
+
+# Cloudflare R2 mirror: local credentials, ledger, scheduler state and
+# generated catalogues. Never commit credentials or runtime state.
+monitoring/r2/r2.env
+monitoring/r2/.r2.env.*
+monitoring/r2/r2-ledger.sqlite3
+monitoring/r2/r2-ledger.sqlite3-*
+monitoring/r2/r2-sync.lock
+monitoring/r2/scheduler.lock
+monitoring/r2/scheduler.pid
+monitoring/r2/scheduler.json
+monitoring/r2/scheduler-lifecycle.log
+monitoring/r2/scheduler.stop
+monitoring/r2/logs/
+monitoring/r2/scheduler.stop
+monitoring/r2/scheduler.json
+monitoring/r2/scheduler.json.tmp
+monitoring/r2/tmp/
+monitoring/r2/logs/
+monitoring/r2/*.local
+
+
+# Local nested copy / archives (never commit)
+Final Year Project - Phase2/
+Final Year Project - Phase2.zip
 

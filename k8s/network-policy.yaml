@@ -1,12 +1,19 @@
 # NetworkPolicy for the Secure Container Sandbox (Layer 3 - Kubernetes Security).
 #
 # Restricts network traffic to and from the sandbox workload.
-# - Ingress: only from the local Kubernetes cluster (kubelet, kube-proxy)
-#   and the ingress/nginx on port 5000.
-# - Egress: only to DNS (port 53) and the Kubernetes API (port 443/6443).
-# - All other traffic is denied by default.
+# - Ingress: HTTP on port 5000 (the LoadBalancer) only.
+# - Egress: DNS, the Kubernetes API, and NTP only.
+# - Nothing else is permitted.
 #
-# This prevents data exfiltration and reverse-shell callbacks from the
+# IMPORTANT: multiple NetworkPolicies are ADDITIVE. Traffic is allowed if
+# any policy permits it; a second policy with an empty egress list does not
+# "override" the first one. The single policy below is therefore the
+# complete allow-list. Enforcement also requires a CNI that implements
+# NetworkPolicy (Kind's default kindnet and Docker Desktop's Kubernetes
+# may accept these objects without enforcing them - verify on the target
+# cluster with a denied-path test).
+#
+# This limits data exfiltration and reverse-shell callbacks from the
 # sandbox container.
 
 apiVersion: networking.k8s.io/v1
@@ -58,7 +65,10 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Allow HTTPS to the Kubernetes API for health checks.
+    # Allow HTTPS to the Kubernetes API for read-only status checks.
+    # The control-plane endpoint is reached through its ClusterIP service,
+    # which is not a pod in kube-system on Kind/Docker Desktop, so the
+    # service CIDR is permitted explicitly as well.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -71,15 +81,22 @@ spec:
           port: 443
         - protocol: TCP
           port: 6443
+    - to:
+        - ipBlock:
+            cidr: 10.96.0.0/12
+      ports:
+        - protocol: TCP
+          port: 443
     # Allow NTP for time synchronization.
     - ports:
         - protocol: UDP
           port: 123
 
 ---
-# NetworkPolicy to block all other egress (default deny).
-# Applied after the above policy; any traffic not explicitly allowed
-# above is dropped.
+# The policy above is already default-deny for everything it does not list.
+# This second object is kept as explicit documentation of the intended
+# default-deny egress posture for the sandbox-app pods; because policies are
+# additive it does not remove any allowance granted above.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -95,4 +112,4 @@ spec:
       app.kubernetes.io/component: sandbox-app
   policyTypes:
     - Egress
-  egress: []  # Empty list = deny all egress not matched by other policies
+  egress: []  # No allowances are contributed by this policy.

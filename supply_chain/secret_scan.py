@@ -35,7 +35,7 @@ SCAN_EXTENSIONS = {".py", ".yaml", ".yml", ".json", ".env", ".tf", ".cfg",
 # Directories to skip.
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", ".trivy-cache",
              ".pytest_cache", "node_modules", ".kilo", "logs",
-             "security", "monitoring/aws", "monitoring/alerts",
+             "security", "monitoring/alerts",
              "monitoring/incidents", "monitoring/analysis"}
 
 # Files to always skip.

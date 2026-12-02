@@ -4,3 +4,25 @@
 
 Flask==3.0.3
 
+# Cloudflare R2 evidence mirror (optional, local-first). The maintained
+# MinIO Python SDK speaks the S3-compatible API that Cloudflare R2 exposes;
+# it is pure Python and requires no AWS account, SDK, or region.
+minio==7.2.20
+
+# Phase 2 user/admin password hashing (explicit; also used by MinIO SDK).
+argon2-cffi==25.1.0
+
+# AES-256-GCM for Phase 2 MFA secret encryption (already a MinIO dependency,
+# pinned explicitly for reproducible security behavior).
+pycryptodome==4.6.0
+
+# Explicit pins for two transitive packages with published security fixes.
+# wheel 0.46.3 supersedes the vulnerable 0.45.1; jaraco.context 6.1.0
+# supersedes the vulnerable 5.3.0. Both are supported releases.
+wheel==0.46.3
+jaraco.context==6.1.0
+
+# setuptools 79.x vendors vulnerable wheel 0.45.1 / jaraco.context 5.3.0.
+# setuptools 84.2.1 ships patched vendored copies and supports Python >=3.10.
+setuptools==84.2.1
+

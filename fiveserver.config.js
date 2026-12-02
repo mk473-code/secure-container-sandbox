@@ -23,7 +23,7 @@ module.exports = {
   ignore: [
     /(^|\/)logs\//,                                        // API access log, Flask console logs, generated snapshots
     /\.jsonl$/,                                            // Falco alert log, incident log, AI analysis log
-    /(^|\/)monitoring\/(alerts|incidents|analysis|aws)\//, // Module 4/5/6/7 runtime artifacts
+    /(^|\/)monitoring\/(alerts|incidents|analysis)\//,     // Module 4/5/6/7 runtime artifacts
     /(^|\/)security\/reports\//,                           // Trivy reports (written by authenticated scans)
     /(^|\/)\.git\//,                                       // version-control internals
     /(^|\/)\.vscode\//,

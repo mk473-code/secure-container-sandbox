@@ -3,15 +3,20 @@ Secure Container Sandbox
 A four-member academic project that builds a hardened, container-based sandbox
 for running untrusted workloads. The project implements defense-in-depth
 security across containerization, vulnerability scanning, Kubernetes isolation,
-runtime monitoring, automated response, AWS archival/observability, and
+runtime monitoring, automated response, local evidence retention, and
 AI-assisted security analysis.
 
 Project status: **Phase 2 complete** — 8 security layers implemented and integrated.
 The original 7-module enforcement path (Modules 1–7) is preserved and wrapped by
 8 additional security layers. Modules 1–5 form the authoritative enforcement
-path, Module 6 provides AWS archival/observability, and Module 7 provides
+path, Module 6 provides local evidence retention, and Module 7 provides
 advisory-only AI-assisted analysis. The AI layer never makes or overrides
 enforcement decisions.
+
+Phase 2 final implementation adds a separate SOC website (`website-phase2/`),
+User/Admin authentication with server-side RBAC, twelve security enhancements,
+bounded evidence generation, and Cloudflare R2 scheduler persistence via an
+explicit current-user Windows Task Scheduler task. No Phase 3 is planned.
 
 Modules
 
@@ -65,9 +70,9 @@ Complete
 
 6
 
-Cloud Integration (AWS archival)
+Local Evidence Archive
 
-Archive security artifacts in S3 and mirror summaries to CloudWatch Logs using least-privilege IAM.
+Retain security artifacts locally on the host filesystem: alerts, incidents, AI analysis records, reports, and audit evidence. Optionally mirror the same allow-listed evidence to a private Cloudflare R2 bucket through a host-side service; local files remain authoritative and are never deleted.
 
 Complete
 
@@ -91,7 +96,7 @@ The Phase 2 implementation adds 8 security layers that wrap and extend the origi
 | 4 | Runtime Threat Detection | Falco monitoring, event normalization, MITRE ATT&CK mapping, alert deduplication, stale-event rejection, fresh-event identification |
 | 5 | Intelligent Incident Response | Alert reception, event validation, workload identity verification, risk assessment, policy evaluation, workload isolation, replacement/restore, rollout/health verification, incident recording |
 | 6 | Security Intelligence & Investigation | Incident centre, evidence collection, MITRE ATT&CK mapping, tamper-evident audit logs, threat intelligence, risk scoring, security analytics, notifications, disaster recovery |
-| 7 | Hybrid Cloud Security | S3 archival, CloudWatch logging, sync status, scheduled synchronization, retry handling, cloud health checks (fully local-first) |
+| 7 | Local Evidence & Retention | Local artifact retention on the host, artifact availability checks, local reports and audit evidence; optional local-first Cloudflare R2 mirror |
 | 8 | Security Operations Dashboard | Centralized SOC interface, live backend integration, search/filter, incident details, severity indicators, analytics, notifications, reports |
 
 Architecture diagram (8-layer view):
@@ -142,7 +147,7 @@ Architecture diagram (8-layer view):
                              v
                 Original 7-module enforcement path
                 (Containerization -> Vulnerability Shield -> Secure Sandbox
-                 -> Runtime Protection -> Automated Response -> Cloud -> AI)
+                 -> Runtime Protection -> Automated Response -> Local Evidence -> AI)
 
                     Secure Container Sandbox
                              |
@@ -174,9 +179,9 @@ Architecture diagram (8-layer view):
               +--------------+--------------+
               |                             |
               v                             v
-     Module 6: AWS Layer           Module 7: AI Layer
-       S3 + CloudWatch              advisory analysis
-       archival only                 read-only only
+     Module 6: Evidence Archive     Module 7: AI Layer
+        local files authoritative     advisory analysis
+        optional R2 mirror (host)     read-only only
 
 Enforcement boundary
 
@@ -193,12 +198,13 @@ New Phase 2 layers
   applies policies, isolates workloads, replaces/repairs them, and records incidents.
 - Layer 6 (Security Intelligence & Investigation) provides investigation, analytics,
   risk scoring, threat intelligence, notifications, audit logs, and disaster recovery.
-- Layer 7 (Hybrid Cloud) archives and mirrors logs/incidents to S3/CloudWatch
-  (optional, fully local-first).
+- Layer 7 (Local Evidence) retains alerts, incidents, analysis, reports and
+  audit records on the host filesystem, with an optional local-first
+  Cloudflare R2 mirror run by a host-side scheduler.
 - Layer 8 (Security Operations Dashboard) provides the central SOC interface.
 
-AI analysis (Module 7) never makes or overrides enforcement decisions. AWS
-archival (Layer 7) never affects the security decision path.
+AI analysis (Module 7) never makes or overrides enforcement decisions. Local
+evidence retention (Layer 7) never affects the security decision path.
 
 Planned Technologies
 
@@ -216,7 +222,7 @@ Runtime Security: Falco, modern BPF probe
 
 Security Policies: Kubernetes Pod Security Standards (restricted), policy-as-code
 
-Cloud: AWS S3, AWS CloudWatch Logs, AWS IAM (optional, local-first)
+Local Evidence: local filesystem retention under monitoring/ and docs/reports, with an optional host-side Cloudflare R2 mirror
 
 AI: Local Ollama provider with deterministic rule-based fallback
 
@@ -251,10 +257,9 @@ monitoring/
   falco-values.yaml          # Falco configuration
   falco-rules/
     sandbox-rules.yaml       # Sandbox-specific runtime rules
-  aws/
-    .env.example             # AWS configuration template
-    iam-policy.json          # Least-privilege sync policy
-    README.md                # AWS integration documentation
+  alerts/                     # Local alert log (generated)
+  incidents/                  # Local incident audit log (generated)
+  analysis/                   # Local AI analysis log (generated)
 
 scripts/
   analyze.ps1                # AI analysis entry point
@@ -263,8 +268,6 @@ scripts/
   demo-runtime-detection.sh  # Module 4 live demonstration
   scan-image.ps1             # Module 2 Windows wrapper
   scan-image.sh              # Module 2 shell wrapper
-  sync-to-aws.ps1            # Module 6 PowerShell sync
-  sync-to-aws.sh             # Module 6 shell sync
   verify-sandbox.sh          # Security verification
 
 security/
@@ -300,7 +303,7 @@ Key properties:
 Non-root container execution.
 
 Versioned image:
-secure-container-sandbox:v1
+secure-container-sandbox:v5
 
 Minimal application structure.
 
@@ -494,65 +497,47 @@ monitoring/incidents/incident-log.jsonl
 The audit information includes the event, severity, workload, response action,
 step results, replacement status, and verification results.
 
-Module 6 — Cloud Integration (AWS Archival Layer)
+Module 6 — Local Evidence Archive
 
-AWS is used as an archival and observability layer only.
+Module 6 retains security artifacts locally on the host filesystem. Local
+files are authoritative. An optional host-side mirror can copy the strict
+evidence allow-list to a private Cloudflare R2 bucket using its
+S3-compatible API (MinIO SDK). There is no AWS account, SDK, IAM,
+CloudWatch, or AWS CLI profile in this project.
 
-It does not build images, deploy workloads, make security decisions, or
-override the local enforcement pipeline.
+Retained locally:
 
-Amazon S3
+monitoring/alerts/alert-log.jsonl — Module 4 runtime detections
 
-Security artifacts can be archived to an S3 bucket.
+monitoring/incidents/incident-log.jsonl — Module 5 incident audit records
 
-The sync layer handles:
+monitoring/analysis/analysis-log.jsonl — Module 7 AI analysis records
 
-incident artifacts
+docs/reports/*.md — advisory reports
 
-AI analysis artifacts when present
+monitoring/audit/ — tamper-evident audit chain
 
-project reports
+security/reports/ — Trivy vulnerability reports
 
-server-side AES256 encryption
+Honest boundaries:
 
-dry-run support
+Generated artifacts are ignored by Git.
 
-Amazon CloudWatch Logs
+The dashboard reads these local files directly; it never uploads them.
 
-A structured summary is mirrored to:
+Local retention is not off-host backup unless the optional R2 mirror is
+configured and a real upload succeeds.
 
-/secure-container-sandbox/security
+R2 credentials are required only for the optional mirror and are stored in
+a gitignored local file or the process environment. The mirror is inert
+until configured. Real R2 connectivity and synthetic upload/download/
+SHA-256/duplicate prevention are live-verified; no real project evidence
+has been uploaded. Scheduler remains stopped unless operator starts it.
 
-The sync scripts create the required log group and stream when necessary and
-send valid CloudWatch Logs events.
-
-IAM
-
-The AWS sync user uses a least-privilege policy restricted to the required
-S3 and CloudWatch Logs operations.
-
-The project does not commit AWS credentials.
-
-Local AWS configuration belongs in:
-
-monitoring/aws/.env
-
-and is ignored by Git.
-
-A safe template is provided at:
-
-monitoring/aws/.env.example
-
-AWS CLI profile
-
-The PowerShell AWS sync script uses the dedicated profile:
-
-secure-container-sandbox
-
-The profile must exist in the local AWS CLI configuration before performing a
-real sync.
-
-Dry-run mode performs zero AWS calls.
+The host scheduler runs every 60 seconds by default (configurable), retries
+transient failures with capped backoff, records state in a SQLite ledger,
+and never deletes local evidence. It cannot run inside the restricted pod
+because Kubernetes egress is default-deny.
 
 Module 7 — AI-Assisted Security Analysis
 
@@ -675,7 +660,7 @@ AI secret redaction
 
 AI non-authority boundaries
 
-AWS/CloudWatch logging argument validation
+Local evidence artifact retention checks
 
 Current full-suite result:
 
@@ -721,26 +706,17 @@ The sandbox namespace retained restricted Pod Security enforcement.
 
 Unrelated workloads were not modified.
 
-AWS Sync
+Local Evidence Archive
 
-PowerShell:
+The archive is local to the host and is produced automatically by the detector,
+responder, AI analysis, audit and vulnerability-scan modules.
 
-.\scripts\sync-to-aws.ps1
-
-Dry-run:
-
-.\scripts\sync-to-aws.ps1 -DryRun
-
-Shell:
-
-./scripts/sync-to-aws.sh
-
-Dry-run:
-
-./scripts/sync-to-aws.sh --dry-run
-
-The dry-run mode is intended for safe testing and produces no AWS resource
-changes.
+An optional Cloudflare R2 mirror is configured through a gitignored local
+file and run by a host-side scheduler (default 60 seconds). It uploads only
+the strict evidence allow-list, verifies SHA-256, retries transient failures,
+and leaves local artifacts untouched. Real R2 connectivity and synthetic
+upload/download/SHA-256/duplicate prevention are live-verified; no real
+project evidence has been uploaded. See docs/R2_ARCHIVE.md.
 
 AI Analysis
 
@@ -803,7 +779,7 @@ Auditability — security activity and response decisions are recorded.
 AI advisory boundary — AI provides analysis and recommendations but
 never controls enforcement.
 
-Cloud separation — AWS provides archival/observability and does not
+Local evidence separation — Module 6 retains artifacts locally and does not
 become part of the enforcement decision path.
 
 Secret hygiene — credentials and local configuration are excluded from
@@ -821,8 +797,6 @@ Examples include:
 __pycache__/
 .env
 ai/.secrets/
-monitoring/aws/.env
-monitoring/aws/.secrets/
 monitoring/analysis/
 monitoring/incidents/incident-log.jsonl
 .trivy-cache/
@@ -857,7 +831,7 @@ Module 5 — Automated Response
 
 Complete
 
-Module 6 — AWS Archival / Observability
+Module 6 — Local Evidence Archive
 
 Complete
 
@@ -877,9 +851,9 @@ Live Automated Response Validation
 
 Completed
 
-AWS archival sync
+Local evidence archive
 
-Validated
+Retained on the host
 
 AI advisory layer
 

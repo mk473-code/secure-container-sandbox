@@ -11,6 +11,7 @@ are added in later phases.
 """
 
 from pathlib import Path
+import os
 import sys
 
 # Ensure the project root is importable when this file is executed directly
@@ -99,6 +100,27 @@ def create_app():
     # Read-only dashboard API (Phase 1) — see app/api.py. This adds the
     # /api/* read-only endpoints without modifying any security module.
     api_module.register_api(app)
+
+    # Phase 2 execution mode is explicit. Management hosts must initialize
+    # all Phase 2 components or fail closed. Restricted sandbox workloads
+    # intentionally run Phase 1 only and must not expose privileged APIs.
+    mode = os.getenv("SCS_PHASE2_MODE", "full").strip().lower()
+    if mode not in ("full", "sandbox"):
+        raise RuntimeError("invalid SCS_PHASE2_MODE: " + mode)
+    app.config["SCS_PHASE2_MODE"] = mode
+
+    if mode == "full":
+        phase2_dir = Path("/website-phase2")
+        if not phase2_dir.is_dir():
+            phase2_dir = _PROJECT_ROOT / "website-phase2"
+        if not (phase2_dir / "index.html").is_file():
+            raise RuntimeError("Phase 2 website assets are missing")
+        from app.phase2_site import phase2_site_bp
+        from phase2.auth_api import phase2_auth_bp
+        from phase2.api import phase2_bp
+        app.register_blueprint(phase2_site_bp)
+        app.register_blueprint(phase2_auth_bp)
+        app.register_blueprint(phase2_bp)
 
     return app
 

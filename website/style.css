@@ -16,7 +16,7 @@
       9. Module grid (7 modules)
      10. Live test / status grid
      11. Monitoring panels (detections & incidents)
-     12. Cloud integration (AWS)
+     12. Local evidence archive
      13. AI security analysis
      14. Evidence / audit
      15. Footer
@@ -53,7 +53,7 @@
   --accent-secondary: #2dd4bf;  /* emerald / teal */
   --accent-secondary-soft: rgba(45, 212, 191, 0.12);
   --accent-secondary-strong: rgba(45, 212, 191, 0.2);
-  --accent-tertiary: #8b8cf6;   /* subtle violet — AI / cloud */
+  --accent-tertiary: #8b8cf6;   /* subtle violet — AI / archive */
   --accent-tertiary-soft: rgba(139, 140, 246, 0.12);
   --accent-tertiary-strong: rgba(139, 140, 246, 0.2);
 
@@ -697,7 +697,7 @@ section > * + * {
   color: var(--text-muted);
 }
 
-.aws-detail {
+.detail-note {
   margin-top: var(--space-2);
   font-size: 0.82rem;
   color: var(--text-muted);
@@ -1093,27 +1093,27 @@ section > * + * {
 }
 
 /* -------------------------------------------------------------------------
-   14. Cloud integration (AWS)
+   14. Local evidence archive
    ------------------------------------------------------------------------- */
-.aws-live-status {
+.archive-live-status {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
-.aws-head {
+.archive-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
 
-.aws-vars {
+.archive-items {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
-.aws-var {
+.archive-item {
   font-family: var(--font-mono);
   font-size: 0.78rem;
   padding: 0.3em 0.8em;
@@ -1123,15 +1123,51 @@ section > * + * {
   color: var(--sev-critical);
 }
 
-.aws-var.set {
+.archive-item.set {
   color: var(--sev-success);
   border-color: rgba(52, 211, 153, 0.35);
   background: var(--severity-bg-success);
 }
 
-.aws-detail code {
+.detail-note code {
   font-size: 0.85em;
 }
+
+/* Optional Cloudflare R2 mirror (local-first, host-side) */
+#r2-panel {
+  margin-top: var(--space-4);
+}
+
+.r2-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.r2-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+}
+
+.r2-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.r2-value {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  color: var(--text-primary);
+}
+
 /* -------------------------------------------------------------------------
    15. AI security analysis (Module 7, advisory only)
    ------------------------------------------------------------------------- */

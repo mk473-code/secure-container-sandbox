@@ -1,6 +1,6 @@
 # Service exposing the sandbox application on the local machine (Module 3).
 #
-# LoadBalancer is used with Docker Desktop's bundled cloud provider
+# LoadBalancer is used with Docker Desktop's bundled local routing
 # (desktop-cloud-provider-kind), which maps the external IP to the local
 # host automatically. The application is reachable at http://localhost:5000
 # and is NOT exposed publicly.

@@ -49,7 +49,10 @@ const elements = {};
 ["year", "navbar", "hamburger", "nav-links", "demo-console", "demo-verdict",
  "demo-clear", "conn-dot", "conn-text", "btn-refresh", "status-hint",
  "status-grid", "detection-state", "detection-list", "incident-state",
- "incident-list", "detection-empty", "incident-empty", "aws-live-status",
+ "incident-list", "detection-empty", "incident-empty", "archive-live-status",
+ "r2-panel-state", "r2-connection", "r2-local", "r2-scheduler",
+ "r2-last-success", "r2-next-run", "r2-uploaded", "r2-pending", "r2-failed",
+ "r2-verified", "r2-bytes", "r2-categories", "r2-inventory", "r2-offline",
  "conn-indicator",
 ].forEach((id) => { elements[id] = makeEl(id); });
 
@@ -139,9 +142,13 @@ setTimeout(() => {
   check("'No detection events available.' NOT shown while offline",
     elements["detection-empty"].style.display === "none",
     "empty-state message is only for a reachable API with zero events");
-  check("AWS section shows Unavailable",
-    /Unavailable/.test(elements["aws-live-status"].innerHTML),
-    elements["aws-live-status"].innerHTML);
+  check("Evidence archive section shows Unavailable",
+    /Unavailable/.test(elements["archive-live-status"].innerHTML),
+    elements["archive-live-status"].innerHTML);
+  check("R2 mirror section shows unavailable, not a fake online state",
+    /unavailable/i.test(elements["r2-panel-state"].innerHTML) &&
+    !/Online/.test(elements["r2-panel-state"].innerHTML),
+    elements["r2-panel-state"].innerHTML);
   check("status hint explains backend is unavailable",
     /unavailable/i.test(elements["status-hint"].textContent),
     elements["status-hint"].textContent);

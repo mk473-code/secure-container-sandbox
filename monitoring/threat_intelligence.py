@@ -14,8 +14,9 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-INDICATORS_DIR = PROJECT_ROOT / "intelligence" / "indicators"
+INDICATORS_DIR = PROJECT_ROOT / "monitoring" / "threatintel" / "indicators"
 DEFAULT_INDICATORS_FILE = INDICATORS_DIR / "trusted-indicators.jsonl"
+MATCH_LOG = PROJECT_ROOT / "monitoring" / "threatintel" / "matches.jsonl"
 
 
 def _utc_now() -> str:
@@ -153,7 +154,61 @@ def create_sample_indicators(
     return {"created": True, "path": str(output_path), "indicators": len(sample)}
 
 
+def _read_events(path: Path = None) -> list[dict[str, Any]]:
+    event_path = path or (PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl")
+    events: list[dict[str, Any]] = []
+    if not event_path.exists():
+        return events
+    try:
+        with open(event_path, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if line.startswith("{"):
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(obj, dict):
+                        events.append(obj)
+    except OSError:
+        pass
+    return events
+
+
+def persist_threat_intel_evidence(
+    output_path: Path = MATCH_LOG,
+    indicators_file: Path = DEFAULT_INDICATORS_FILE,
+) -> dict[str, Any]:
+    """Persist genuine indicator matches to an allow-listed evidence file."""
+    from monitoring.evidence_store import append_jsonl
+
+    indicators = load_indicators(indicators_file)
+    if not indicators:
+        return {
+            "ok": True, "state": "indicators_unavailable",
+            "path": str(output_path), "added": 0,
+            "detail": "no trusted indicators available; no matches fabricated",
+        }
+    events = _read_events()
+    matches = match_indicators(events, indicators=indicators)
+    for match in matches:
+        match["matched_at"] = _utc_now()
+    result = append_jsonl(
+        output_path, matches,
+        key_fields=("indicator_id", "indicator_value", "matched_field",
+                    "matched_value", "event_rule", "matched_at"),
+        source="threat-intelligence")
+    result["source_events"] = len(events)
+    result["indicator_count"] = len(indicators)
+    return result
+
+
 def main() -> int:
+    import sys
+    if "--persist-evidence" in sys.argv:
+        print(json.dumps(persist_threat_intel_evidence(), indent=2,
+                         sort_keys=True))
+        return 0
     result = create_sample_indicators()
     print(f"Threat indicators: {result}")
     return 0

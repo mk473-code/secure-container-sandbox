@@ -10,7 +10,7 @@ Coverage:
     - missing log files behave gracefully
     - malformed / non-JSON JSONL records are skipped, never raised
     - query parameters (limit, severity) are validated
-    - secrets (AWS credentials, tokens, kubeconfig) are never returned
+    - secrets (credentials, tokens, kubeconfig) are never returned
     - the endpoints never trigger Module 5 (response) behaviour
 """
 
@@ -219,35 +219,6 @@ class ApiReadOnlyTestCase(unittest.TestCase):
         self.assertEqual(data["count"], 1)
         self.assertEqual(data["skipped_invalid"], 1)
 
-    # ---------------- /api/aws/status -------------
-    def test_aws_status_no_credentials(self):
-        resp = self.client.get("/api/aws/status")
-        self.assertEqual(resp.status_code, 200)
-        text = resp.get_data(as_text=True)
-        for banned in ("AKIA", "AWS_SECRET", "aws_secret_access_key",
-                       "session_token", "kubeconfig"):
-            self.assertNotIn(banned, text)
-
-    def test_aws_status_presence_only_named_never_returned(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".env", delete=False,
-                                         encoding="utf-8") as fh:
-            fh.write("AWS_BUCKET=super-secret-bucket-name\n")
-            fh.write("AWS_REGION=ap-south-1\n")
-            env_path = fh.name
-        try:
-            with mock.patch.object(api_module, "AWS_ENV_FILE",
-                                   Path(env_path)):
-                data = self.client.get("/api/aws/status").get_json()
-            self.assertTrue(data["configured"])
-            self.assertTrue(data["variables_set"]["AWS_BUCKET"])
-            text = self.client.get("/api/aws/status").get_data(as_text=True)
-            self.assertNotIn("super-secret-bucket-name", text)
-        finally:
-            try:
-                os.remove(env_path)
-            except OSError:
-                pass
-
     # ---------------- /api/config -------------
     def test_config_ok(self):
         resp = self.client.get("/api/config")
@@ -260,8 +231,8 @@ class ApiReadOnlyTestCase(unittest.TestCase):
         self.assertFalse(data["capabilities"]["trigger_ai"])
 
     def test_config_never_exposes_secrets_env(self):
-        # Even if the process environment holds AWS-ish variable names, they
-        # must not leak into the response.
+        # Even if the process environment holds credential-shaped variable
+        # names, they must not leak into the response.
         with mock.patch.dict(os.environ, {
             "AWS_SECRET_ACCESS_KEY": "supersecretvalue",
             "AWS_ACCESS_KEY_ID": "AKIAEXAMPLE",
@@ -387,206 +358,10 @@ class ApiReadOnlyTestCase(unittest.TestCase):
             self.assertNotIn("Access-Control-Allow-Origin", resp.headers)
 
 
-class AwsObservabilityTestCase(unittest.TestCase):
-    """Tests for the Phase 6 AWS observability endpoints (app/api.py).
-
-    All AWS CLI I/O is mocked; no live credentials or CloudWatch are touched.
-    Asserts that:
-        - real CloudWatch data is surfaced ONLY when AWS is configured + reachable
-        - unavailable states are honest (no fabricated data)
-        - credentials / raw .env values are never returned (redaction)
-        - every subprocess call is an argv list (no shell interpolation)
-    """
-
-    def setUp(self):
-        self.app = create_app()
-        self.client = self.app.test_client()
-        self.client.testing = True
-        # Phase 7: mutating endpoints require a bearer token, so authenticate
-        # POST requests and configure the admin token for the whole class.
-        self._admin_token = mock.patch.dict(os.environ,
-                                            {"SCS_ADMIN_TOKEN": "test-token"})
-        self._admin_token.start()
-        api_module._reset_rate_limits()
-
-    def tearDown(self):
-        api_module._reset_rate_limits()
-        self._admin_token.stop()
-
-    def _post(self, path, **kw):
-        """POST with the valid admin bearer token."""
-        headers = dict(kw.pop("headers", {}))
-        headers["Authorization"] = "Bearer test-token"
-        return self.client.post(path, headers=headers, **kw)
-
-    def _patch_env(self, **values):
-        return mock.patch.object(api_module, "_load_aws_env",
-                                 return_value=values)
-
-    def _patch_cli(self, path="/usr/bin/aws"):
-        return mock.patch.object(api_module, "_find_aws_cli",
-                                 return_value=path)
-
-    def _patch_run(self, side_effect):
-        return mock.patch.object(api_module, "_run_argv",
-                                 side_effect=side_effect)
-
-    # ---------------- GET /api/aws/logs ----------------
-    def test_logs_not_configured_is_honest(self):
-        with mock.patch.object(api_module, "_load_aws_env",
-                               return_value={}):
-            data = self.client.get("/api/aws/logs").get_json()
-        self.assertTrue(data["ok"])
-        self.assertFalse(data["available"])
-        self.assertEqual(data["reason"], "not_configured")
-        self.assertEqual(data["records"], [])
-
-    def test_logs_cli_missing(self):
-        with self._patch_env(AWS_REGION="eu-west-1"), \
-                mock.patch.object(api_module, "_find_aws_cli",
-                                  return_value=None):
-            data = self.client.get("/api/aws/logs").get_json()
-        self.assertFalse(data["available"])
-        self.assertEqual(data["reason"], "aws_cli_missing")
-        self.assertEqual(data["records"], [])
-
-    def _success_run(self, args, timeout):
-        if args[2] == "describe-log-streams":
-            return 0, json.dumps({"logStreams": [
-                {"logStreamName": "sync-20260830"}]}), ""
-        if args[2] == "get-log-events":
-            payload = {"events": [
-                {"timestamp": 1780000000000,
-                 "message": '{"ts":"x","bucket":"safe-bucket","artifacts":1}'},
-                {"timestamp": 1780000000500,
-                 "message": "leaked AKIAABCDEFGHIJKLMNOP "
-                            "aws_secret_access_key=SuperS3cret327 "
-                            "http://user:pass@example.com"},
-            ]}
-            return 0, json.dumps(payload), ""
-        raise AssertionError("unexpected aws command: {0}".format(args))
-
-    def test_logs_surfaces_real_events_and_redacts_credentials(self):
-        with self._patch_env(AWS_REGION="eu-west-1", AWS_PROFILE="p",
-                             AWS_LOG_GROUP="/secure-container-sandbox/security"), \
-                self._patch_cli(), \
-                self._patch_run(self._success_run):
-            data = self.client.get("/api/aws/logs?limit=5").get_json()
-        self.assertTrue(data["ok"])
-        self.assertTrue(data["available"])
-        self.assertEqual(data["count"], 2)
-        text = json.dumps(data)
-        # Real observability data surfaces unchanged...
-        self.assertIn("safe-bucket", text)
-        self.assertEqual(data["records"][0]["timestamp"], 1780000000000)
-        # ...but credential-shaped substrings are redacted.
-        self.assertNotIn("AKIAABCDEFGHIJKLMNOP", text)
-        self.assertNotIn("SuperS3cret327", text)
-        self.assertNotIn("user:pass", text)
-        self.assertIn("[REDACTED]", text)
-
-    def test_logs_unreadable_when_describe_fails(self):
-        def fail(args, timeout):
-            return 255, "", "access denied"
-        with self._patch_env(AWS_REGION="eu-west-1"), \
-                self._patch_cli(), \
-                self._patch_run(fail):
-            data = self.client.get("/api/aws/logs").get_json()
-        self.assertFalse(data["available"])
-        self.assertEqual(data["reason"], "logs_unreadable")
-        self.assertEqual(data["records"], [])
-
-    def test_logs_no_streams_is_not_fabricated(self):
-        def no_streams(args, timeout):
-            return 0, json.dumps({"logStreams": []}), ""
-        with self._patch_env(AWS_REGION="eu-west-1"), \
-                self._patch_cli(), \
-                self._patch_run(no_streams):
-            data = self.client.get("/api/aws/logs").get_json()
-        self.assertTrue(data["available"])
-        self.assertEqual(data["reason"], "no_log_streams")
-        self.assertEqual(data["count"], 0)
-
-    def test_logs_invalid_limit(self):
-        with self._patch_env(AWS_REGION="eu-west-1"), \
-                self._patch_cli(), \
-                self._patch_run(self._success_run):
-            resp = self.client.get("/api/aws/logs?limit=abc")
-        self.assertEqual(resp.status_code, 400)
-
-    def test_logs_never_expose_env_values_or_keys(self):
-        # Even when the process environment holds AWS-ish secret names, the
-        # endpoint must not echo them back to the browser. The AWS config is
-        # forced empty so no real CloudWatch call is performed.
-        with mock.patch.dict(os.environ, {
-            "AWS_SECRET_ACCESS_KEY": "SUPERSECRETKEY234",
-            "AWS_ACCESS_KEY_ID": "AKIAEXAMPLEKEY",
-        }), self._patch_env():
-            data = self.client.get("/api/aws/logs").get_json()
-        text = json.dumps(data)
-        for banned in ("SUPERSECRETKEY234", "AKIAEXAMPLEKEY",
-                       "aws_secret_access_key"):
-            self.assertNotIn(banned, text)
-
-    def test_sync_dry_run_executes_argv_no_shell(self):
-        captured = {}
-        def run(args, timeout):
-            captured["args"] = list(args)
-            return 0, "[aws] (dry-run) would upload ... -> s3://bucket/key", ""
-        with self._patch_run(run):
-            data = self._post("/api/aws/sync",
-                              json={"dry_run": True}).get_json()
-        self.assertTrue(data["ok"])
-        self.assertTrue(data["dry_run"])
-        self.assertEqual(data["result"], "planned")
-        # argv list (not a shell string): last element is --dry-run, and the
-        # preceding element is the fixed script path.
-        self.assertIsInstance(captured["args"], list)
-        self.assertEqual(captured["args"][-1], "--dry-run")
-        self.assertTrue(str(captured["args"][-2]).endswith(
-            os.path.join("scripts", "sync-to-aws.sh")))
-
-    def test_sync_requires_json(self):
-        resp = self._post("/api/aws/sync",
-                          data="plain", content_type="text/plain")
-        self.assertEqual(resp.status_code, 415)
-
-    def test_sync_bad_body(self):
-        resp = self._post("/api/aws/sync", json=[1, 2])
-        self.assertEqual(resp.status_code, 400)
-
-    def test_sync_real_not_configured(self):
-        # Simulate a non-configured environment so no real AWS call is made
-        # regardless of any locally present monitoring/aws/.env file.
-        with mock.patch.object(api_module, "aws_status",
-                               return_value={"configured": False}):
-            resp = self._post("/api/aws/sync", json={})
-        self.assertEqual(resp.status_code, 503)
-        data = resp.get_json()
-        self.assertFalse(data["ok"])
-        self.assertEqual(data["error"], "not_configured")
-
-    def test_sync_failure_returns_502(self):
-        with self._patch_run(lambda args, timeout: (1, "", "boom")):
-            resp = self._post("/api/aws/sync", json={"dry_run": True})
-        self.assertEqual(resp.status_code, 502)
-        self.assertEqual(resp.get_json()["error"], "sync_failed")
-
-    def test_sync_never_echoes_raw_stdout(self):
-        # Even on success, raw script stdout (which can contain .env config
-        # such as the bucket name) must never reach the response body.
-        def run(args, timeout):
-            return 0, "would upload secret-bucket-name/key", ""
-        with self._patch_run(run):
-            data = self._post("/api/aws/sync",
-                              json={"dry_run": True}).get_json()
-        self.assertNotIn("secret-bucket-name", json.dumps(data))
-
-
 class HardeningTestCase(unittest.TestCase):
     """Phase 7 hardening tests: bearer-token auth, rate limiting, exact-origin
-    CORS, and structured access logging. Self-contained - no live AWS, no
-    secrets, and rate-limit buckets are reset between tests.
+    CORS, and structured access logging. Self-contained - no live cluster, no
+    remote services, no secrets, and rate-limit buckets are reset between tests.
     """
 
     def setUp(self):
@@ -601,28 +376,30 @@ class HardeningTestCase(unittest.TestCase):
     # ---------------- Authentication ----------------
     def test_mutating_requires_token(self):
         with mock.patch.dict(os.environ, {"SCS_ADMIN_TOKEN": "sekret"}):
-            resp = self.client.post("/api/aws/sync", json={"dry_run": True})
+            resp = self.client.post("/api/security/scan",
+                                    json={"image": "secure-container-sandbox:v1"})
         self.assertEqual(resp.status_code, 401)
         self.assertEqual(resp.get_json()["error"], "unauthorized")
 
     def test_mutating_rejects_wrong_token(self):
         with mock.patch.dict(os.environ, {"SCS_ADMIN_TOKEN": "sekret"}):
             resp = self.client.post(
-                "/api/aws/sync", json={"dry_run": True},
+                "/api/security/scan", json={"image": "secure-container-sandbox:v1"},
                 headers={"Authorization": "Bearer wrong-token"})
         self.assertEqual(resp.status_code, 401)
         self.assertEqual(resp.get_json()["error"], "unauthorized")
 
     def test_mutating_fails_closed_when_unconfigured(self):
         with mock.patch.dict(os.environ, {}, clear=True):
-            resp = self.client.post("/api/aws/sync", json={"dry_run": True})
+            resp = self.client.post("/api/security/scan",
+                                    json={"image": "secure-container-sandbox:v1"})
         self.assertEqual(resp.status_code, 503)
         self.assertEqual(resp.get_json()["error"], "auth_not_configured")
 
     def test_scan_requires_token(self):
         with mock.patch.dict(os.environ, {"SCS_ADMIN_TOKEN": "sekret"}):
             resp = self.client.post("/api/security/scan",
-                                    json={"image": "x/v:1"})
+                                    json={"image": "secure-container-sandbox:v1"})
         self.assertEqual(resp.status_code, 401)
 
     def test_read_only_endpoint_open_without_token(self):
@@ -631,11 +408,10 @@ class HardeningTestCase(unittest.TestCase):
 
     def test_valid_token_allows_mutation(self):
         with mock.patch.dict(os.environ, {"SCS_ADMIN_TOKEN": "sekret"}), \
-                mock.patch.object(api_module, "run_aws_sync",
-                                  return_value={"ok": True, "dry_run": True,
-                                                "result": "planned"}):
+                mock.patch.object(api_module, "run_trivy_scan",
+                                  return_value=(0, '{"Results": []}', "")):
             resp = self.client.post(
-                "/api/aws/sync", json={"dry_run": True},
+                "/api/security/scan", json={"image": "secure-container-sandbox:v1"},
                 headers={"Authorization": "Bearer sekret"})
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.get_json()["ok"])
@@ -665,7 +441,7 @@ class HardeningTestCase(unittest.TestCase):
         """
         dashboard_gets = [
             "/api/config", "/api/health", "/api/modules", "/api/sandbox",
-            "/api/detections", "/api/incidents", "/api/aws/status",
+            "/api/detections", "/api/incidents",
             "/api/security/scan", "/api/ai/analysis", "/api/ai/reports",
         ]
         # Default limits (no env override): initial load + two manual
@@ -685,10 +461,11 @@ class HardeningTestCase(unittest.TestCase):
                     self.assertEqual(
                         r.status_code, 200,
                         "dashboard GET %s was rate limited" % p)
-        # The separate write budget is untouched: POST /api/aws/sync without
-        # a token is still rejected on auth, not silently allowed.
+        # The separate write budget is untouched: POST /api/security/scan
+        # without a token is still rejected on auth, not silently allowed.
         with mock.patch.dict(os.environ, {"SCS_ADMIN_TOKEN": "sekret"}):
-            r = self.client.post("/api/aws/sync", json={"dry_run": True},
+            r = self.client.post("/api/security/scan",
+                                 json={"image": "secure-container-sandbox:v1"},
                                  environ_base={"REMOTE_ADDR": "10.66.66.66"})
         self.assertEqual(r.status_code, 401)
 
@@ -710,12 +487,45 @@ class HardeningTestCase(unittest.TestCase):
                 "/api/health", environ_base={"REMOTE_ADDR": "10.88.88.88"})
                 .status_code, 200)
 
+    def test_rate_limit_bucket_memory_is_bounded(self):
+        """Unique bearer tokens cannot grow the bucket map without bound."""
+        with mock.patch.dict(os.environ, {"SCS_RATE_LIMIT_READS": "1000"}), \
+                mock.patch.object(api_module, "RATE_LIMIT_MAX_BUCKETS", 8):
+            for i in range(60):
+                self.client.get(
+                    "/api/health",
+                    headers={"Authorization": "Bearer flood-token-%d" % i},
+                    environ_base={"REMOTE_ADDR": "10.1.2.3"})
+            self.assertLessEqual(len(api_module.RATE_LIMIT_BUCKETS), 8)
+            # Keys are digests: the raw credential is never retained.
+            self.assertFalse(any("flood-token" in key
+                                 for key in api_module.RATE_LIMIT_BUCKETS))
+
     # ---------------- Exact-origin CORS ----------------
+    def test_cors_loopback_disabled_by_default(self):
+        env = {k: v for k, v in os.environ.items()
+               if k != "SCS_CORS_DEV_LOOPBACK"}
+        env["SCS_CORS_ORIGINS"] = ""
+        with mock.patch.dict(os.environ, env, clear=True):
+            resp = self.client.options(
+                "/api/health", headers={"Origin": "http://localhost:5500"})
+        self.assertEqual(resp.status_code, 204)
+        self.assertNotIn("Access-Control-Allow-Origin", resp.headers)
+
+    def test_cors_loopback_opt_in(self):
+        with mock.patch.dict(os.environ, {"SCS_CORS_DEV_LOOPBACK": "1",
+                                          "SCS_CORS_ORIGINS": ""}):
+            resp = self.client.options(
+                "/api/health", headers={"Origin": "http://localhost:5500"})
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"),
+                         "http://localhost:5500")
+
     def test_cors_preflight_allowed(self):
         with mock.patch.dict(os.environ,
                              {"SCS_CORS_ORIGINS": "https://good.example"}):
             resp = self.client.options(
-                "/api/aws/sync",
+                "/api/security/scan",
                 headers={"Origin": "https://good.example",
                          "Access-Control-Request-Method": "POST"})
         self.assertEqual(resp.status_code, 204)
@@ -730,19 +540,18 @@ class HardeningTestCase(unittest.TestCase):
         with mock.patch.dict(os.environ,
                              {"SCS_CORS_ORIGINS": "https://good.example"}):
             resp = self.client.options(
-                "/api/aws/sync", headers={"Origin": "https://evil.example"})
+                "/api/security/scan", headers={"Origin": "https://evil.example"})
         self.assertEqual(resp.status_code, 204)
         self.assertNotIn("Access-Control-Allow-Origin", resp.headers)
 
     def test_cors_exact_origin_never_wildcard(self):
         with mock.patch.dict(os.environ,
                              {"SCS_CORS_ORIGINS": "https://good.example"}), \
-                mock.patch.object(api_module, "run_aws_sync",
-                                  return_value={"ok": True, "dry_run": True,
-                                                "result": "planned"}), \
+                mock.patch.object(api_module, "run_trivy_scan",
+                                  return_value=(0, '{"Results": []}', "")), \
                 mock.patch.dict(os.environ, {"SCS_ADMIN_TOKEN": "t"}):
             resp = self.client.post(
-                "/api/aws/sync", json={"dry_run": True},
+                "/api/security/scan", json={"image": "secure-container-sandbox:v1"},
                 headers={"Origin": "https://good.example",
                          "Authorization": "Bearer t"})
         self.assertEqual(resp.status_code, 200)
@@ -765,17 +574,57 @@ class HardeningTestCase(unittest.TestCase):
         self.assertIn("client", rec)
         self.assertIn("ts", rec)
 
+    def test_access_log_marks_anonymous_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logp = os.path.join(tmp, "access.jsonl")
+            with mock.patch.dict(os.environ, {"SCS_ACCESS_LOG": logp}):
+                self.client.get("/api/health")
+            with open(logp, encoding="utf-8") as fh:
+                rec = json.loads(fh.read().splitlines()[0])
+        self.assertFalse(rec["auth"])
+
     def test_access_log_never_logs_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             logp = os.path.join(tmp, "access.jsonl")
             with mock.patch.dict(os.environ, {"SCS_ACCESS_LOG": logp}):
                 self.client.post(
-                    "/api/aws/sync", json={"dry_run": True},
+                    "/api/security/scan", json={"image": "secure-container-sandbox:v1"},
                     headers={"Authorization": "Bearer super-secret-token"})
             with open(logp, encoding="utf-8") as fh:
                 text = fh.read()
         self.assertNotIn("super-secret-token", text)
         self.assertNotIn("authorization", text.lower())
+
+class KubeApiFallbackTestCase(unittest.TestCase):
+    """Read-only ServiceAccount fallback for the optional sandbox diagnostic."""
+
+    def test_deployment_call_is_translated_to_read_only_api(self):
+        payload = {"spec": {"replicas": 1}}
+        with mock.patch.object(api_module, "_kube_api_get",
+                               return_value=(payload, None)) as get:
+            out, err = api_module._read_kube_api(
+                ["get", "deployment", "secure-container-sandbox",
+                 "-n", "secure-container-sandbox", "-o", "json"], 5)
+        self.assertIsNone(err)
+        self.assertEqual(json.loads(out), payload)
+        self.assertIn("/apis/apps/v1/namespaces/secure-container-sandbox/"
+                      "deployments/secure-container-sandbox", get.call_args[0][0])
+
+    def test_pods_call_is_translated_to_read_only_api(self):
+        with mock.patch.object(api_module, "_kube_api_get",
+                               return_value=({"items": []}, None)) as get:
+            out, err = api_module._read_kube_api(
+                ["get", "pods", "-n", "secure-container-sandbox", "-o", "json"], 5)
+        self.assertIsNone(err)
+        self.assertEqual(json.loads(out), {"items": []})
+        self.assertIn("/api/v1/namespaces/secure-container-sandbox/pods",
+                      get.call_args[0][0])
+
+    def test_unsupported_calls_fail_closed(self):
+        out, err = api_module._read_kube_api(["delete", "pod", "x"], 5)
+        self.assertIsNone(out)
+        self.assertEqual(err, "kubectl_not_available")
+
 
 if __name__ == "__main__":
     unittest.main()

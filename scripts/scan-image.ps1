@@ -7,7 +7,7 @@
 #
 # Usage:
 #   .\scripts\scan-image.ps1
-#   .\scripts\scan-image.ps1 --image secure-container-sandbox:v1
+#   .\scripts\scan-image.ps1 --image secure-container-sandbox:v5
 #   .\scripts\scan-image.ps1 --severity HIGH,CRITICAL
 
 $ErrorActionPreference = "Stop"

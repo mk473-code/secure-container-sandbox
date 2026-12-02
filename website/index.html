@@ -27,7 +27,7 @@
             <a href="#monitoring">Monitoring</a>
             <a href="#incidents">Incidents</a>
             <a href="#investigation">Investigation</a>
-            <a href="#cloud">Cloud</a>
+            <a href="#archive">Archive</a>
             <a href="#ai">AI</a>
             <a href="#analytics">Analytics</a>
             <a href="#audit">Audit</a>
@@ -45,11 +45,11 @@
     <!-- ============ DASHBOARD / OVERVIEW ============ -->
     <section id="overview" class="hero">
         <div class="hero-content">
-            <p class="hero-kicker">Container Security &middot; Runtime Defense &middot; Cloud Observability</p>
+            <p class="hero-kicker">Container Security &middot; Runtime Defense &middot; Local Evidence Retention</p>
             <h1>Secure Container <span class="grad-text">Sandbox</span></h1>
             <p class="hero-sub">
                 A defense-in-depth container security platform integrating 7 security modules,
-                from hardened build-time images to runtime detection, cloud archival and AI-assisted
+                from hardened build-time images to runtime detection, local evidence retention and AI-assisted
                 analysis. This dashboard reads the live read-only backend API &mdash; no simulated data.
                 Press <strong>Refresh Status</strong> to load the current results.
             </p>
@@ -90,9 +90,9 @@
             <span class="kpi-label">Incidents</span>
             <span id="kpi-incidents-value" class="kpi-value">&mdash;</span>
         </div>
-        <div class="kpi-card" id="kpi-cloud">
-            <span class="kpi-label">Cloud (AWS)</span>
-            <span id="kpi-cloud-value" class="kpi-value">&mdash;</span>
+        <div class="kpi-card" id="kpi-archive">
+            <span class="kpi-label">Local Archive</span>
+            <span id="kpi-archive-value" class="kpi-value">&mdash;</span>
         </div>
     </section>
 
@@ -148,8 +148,8 @@
 
             <article class="card module-card" id="module-6">
                 <div class="module-top"><span class="module-number">06</span></div>
-                <h3 class="module-title">Cloud Integration</h3>
-                <p class="module-desc">AWS S3 archival and CloudWatch log mirror with a least-privilege IAM policy.</p>
+                <h3 class="module-title">Local Evidence Archive</h3>
+                <p class="module-desc">Local retention of alerts, incidents, AI analysis and reports on the host filesystem. No cloud upload or off-host archival is configured.</p>
                 <span class="module-status"></span>
                 <div class="module-live" id="module-6-live">Loading&hellip;</div>
             </article>
@@ -209,16 +209,41 @@
         </div>
     </section>
 
-<!-- ============ CLOUD ============ -->
-    <section id="cloud">
+<!-- ============ LOCAL EVIDENCE ARCHIVE ============ -->
+    <section id="archive">
         <div class="section-head">
-            <h2>Cloud Integration</h2>
-            <p class="section-sub">Module 6 &mdash; AWS archival &amp; observability status (configuration presence only).</p>
+            <h2>Local Evidence Archive</h2>
+            <p class="section-sub">Module 6 &mdash; local retention of security artifacts on this host. An optional Cloudflare R2 mirror is shown below when the host-side service is configured; local files remain authoritative.</p>
         </div>
         <div class="card panel">
-            <div id="aws-live-status" class="aws-live-status">
+            <div id="archive-live-status" class="archive-live-status">
                 <span class="state-banner unavailable">No data loaded yet.</span>
             </div>
+        </div>
+        <div class="card panel" id="r2-panel">
+            <div class="panel-head">
+                <h3 class="panel-title">Cloudflare R2 Mirror</h3>
+                <span class="panel-source">optional &middot; host-side &middot; local-first</span>
+            </div>
+            <div id="r2-panel-state" class="archive-live-status">
+                <span class="state-banner unavailable">Loading R2 mirror status&hellip;</span>
+            </div>
+            <div class="r2-grid">
+                <div class="r2-stat"><span class="r2-label">Cloud connection</span><span id="r2-connection" class="r2-value">&mdash;</span></div>
+                <div class="r2-stat"><span class="r2-label">Local storage</span><span id="r2-local" class="r2-value">&mdash;</span></div>
+                <div class="r2-stat"><span class="r2-label">Automatic sync</span><span id="r2-scheduler" class="r2-value">&mdash;</span></div>
+                <div class="r2-stat"><span class="r2-label">Last successful sync</span><span id="r2-last-success" class="r2-value">&mdash;</span></div>
+                <div class="r2-stat"><span class="r2-label">Next scheduled sync</span><span id="r2-next-run" class="r2-value">&mdash;</span></div>
+                <div class="r2-stat"><span class="r2-label">Uploaded objects</span><span id="r2-uploaded" class="r2-value">&mdash;</span></div>
+                <div class="r2-stat"><span class="r2-label">Pending uploads</span><span id="r2-pending" class="r2-value">&mdash;</span></div>
+                <div class="r2-stat"><span class="r2-label">Failed uploads</span><span id="r2-failed" class="r2-value">&mdash;</span></div>
+                <div class="r2-stat"><span class="r2-label">Verified objects</span><span id="r2-verified" class="r2-value">&mdash;</span></div>
+                <div class="r2-stat"><span class="r2-label">Total uploaded data</span><span id="r2-bytes" class="r2-value">&mdash;</span></div>
+            </div>
+            <div class="detail-note">Evidence categories</div>
+            <div id="r2-categories" class="archive-items"></div>
+            <div class="detail-note" id="r2-inventory">Remote inventory: requires the authenticated API or CLI (the dashboard holds no token).</div>
+            <div class="detail-note" id="r2-offline">Offline fallback: local evidence and ledger metrics remain available without cloud connectivity.</div>
         </div>
     </section>
 
@@ -395,10 +420,10 @@
                 <a class="text-link" href="https://github.com/mk473-code/secure-container-sandbox/blob/main/monitoring/response.py" target="_blank" rel="noopener noreferrer">View artifact &rarr;</a>
             </article>
             <article class="card evidence-card">
-                <span class="ev-status">Artifact available</span>
-                <h4>AWS Integration</h4>
-                <p class="ev-note">Least-privilege IAM policy and sync tooling for Module 6 archival.</p>
-                <a class="text-link" href="https://github.com/mk473-code/secure-container-sandbox/blob/main/monitoring/aws/iam-policy.json" target="_blank" rel="noopener noreferrer">View artifact &rarr;</a>
+                <span class="ev-status">Local artifact</span>
+                <h4>Local Evidence Archive</h4>
+                <p class="ev-note">Alert, incident, analysis and report artifacts retained locally for Module 6.</p>
+                <a class="text-link" href="https://github.com/mk473-code/secure-container-sandbox/tree/main/monitoring" target="_blank" rel="noopener noreferrer">View artifacts &rarr;</a>
             </article>
             <article class="card evidence-card">
                 <span class="ev-status">Artifact available</span>
@@ -456,7 +481,7 @@
     </section>
 
     <!-- ============ SECURITY ANALYTICS ============ -->
-    <section id="analytics" class="hero">
+    <section id="analytics-full" class="hero">
         <div class="hero-content">
             <h2>Security Analytics</h2>
             <p class="hero-sub">

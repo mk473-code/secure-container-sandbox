@@ -6,12 +6,10 @@ image vulnerability scanning, Kubernetes runtime isolation, runtime
 activity monitoring, and AI-assisted automated response and
 recommendations.
 
-> ✅ **Phase 6 / Module 5 — Automated Response (complete).** A deterministic
-> response handler consumes Module 4 alerts and, on a CRITICAL event,
-> isolates and replaces the affected sandbox workload, verifies the clean
-> replacement is healthy and still hardened, and records the full incident.
-> Demonstrated end-to-end on the live cluster. All five modules are now
-> complete.
+> ✅ **Phase 2 complete - all 8 security layers implemented and integrated.**
+> The hardened sandbox, vulnerability gate, Kubernetes controls, runtime
+> detection, response, local evidence retention, and advisory AI analysis are complete.
+> See the platform architecture table below for the current layer status.
 
 ---
 
@@ -24,18 +22,90 @@ recommendations.
 | 3 | **Secure Sandbox** | Deploy through Kubernetes with restricted permissions and resource limits. | Complete |
 | 4 | **Runtime Protection** | Monitor running containers and detect suspicious activity. | Complete |
 | 5 | **Automated Response** | Stop/isolate the affected container and deploy a clean replacement. | Complete |
-| 6 | **Cloud Integration (AWS archival)** | Durable S3 archival of security artifacts + CloudWatch Logs mirror, least-privilege IAM. | Complete |
+| 6 | **Local Evidence Archive** | Local retention of alerts, incidents, AI analysis and reports on the host filesystem, with an optional local-first mirror to a private Cloudflare R2 bucket. | Complete |
 | 7 | **AI-Assisted Security Analysis** | Advisory-only analysis, incident summaries, root-cause investigation, and recommendations. | Complete |
 
 ## Planned Technologies
 
-Python • Flask • Docker • Trivy • Syft • Grype • Gitleaks • Cosign • Kubernetes • Linux • Bash • Git • GitHub • Cloud Container Registry • Runtime security tooling • AI-assisted security analysis (local model, advisory-only) • AWS (archival layer only)
+Python • Flask • Docker • Trivy • Syft • Grype • Gitleaks • Cosign • Kubernetes • Linux • Bash • Git • GitHub • Runtime security tooling • AI-assisted security analysis (local model, advisory-only) • Local-first evidence retention with an optional private Cloudflare R2 mirror (no AWS)
 
 ## Project Status
 
-- **Current phase:** **Phase 2 complete** — all 8 security layers implemented and integrated
-- **Target completion:** Complete — ready for final demonstration and viva
-- See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md) for the full development plan.
+- **Current phase:** **Phase 2 feature-complete; operational closure in progress**.
+- **Release candidates:** `secure-container-sandbox:phase2-sandbox-rc4` and
+  `secure-container-sandbox:phase2-management-rc5` (both Trivy CRITICAL/HIGH gate PASS, 0 findings).
+- **Not yet fully unattended/presentation-ready:** SMTP recovery is not configured, Docker
+  Desktop was unresponsive during this closure pass so Docker/K8s/Falco auto-restore and
+  controlled Windows-restart acceptance were not fully verified, and GitHub release
+  operations await consolidated owner approval.
+- See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md), [`docs/reports/final_phase2_release_validation.md`](./docs/reports/final_phase2_release_validation.md),
+  and [`docs/PHASE2_DEPLOYMENT_INSTRUCTIONS.md`](./docs/PHASE2_DEPLOYMENT_INSTRUCTIONS.md).
+
+## Stable Local URLs and Desktop Shortcuts
+
+| Surface | Stable URL | Notes |
+|---|---|---|
+| Phase 1 Dashboard | `http://127.0.0.1:5001/dashboard` | Existing design preserved |
+| Phase 2 SOC | `http://127.0.0.1:5001/phase2` | Existing dark SOC design preserved |
+| User login | `http://127.0.0.1:5001/login` | Real auth, no bypass |
+| Admin login | `http://127.0.0.1:5001/admin/login` | MFA/RBAC enforced |
+| Health | `http://127.0.0.1:5001/health` | Local management backend |
+
+Desktop shortcuts created for the current user:
+- `Secure Container Sandbox - Dashboard.url` -> `http://127.0.0.1:5001/dashboard`
+- `Secure Container Sandbox - SOC.url` -> `http://127.0.0.1:5001/phase2`
+
+## Automatic Startup and Recovery (Windows)
+
+Persistent Task Scheduler tasks (current user, no credentials in arguments):
+- `SecureContainerSandbox_Startup` — At logon: runs `scripts/startup-orchestrator.ps1`.
+- `SecureContainerSandbox_Watchdog` — Every 2 minutes: runs `scripts/service-watchdog.ps1` (bounded recovery, duplicate prevention).
+- `SecureContainerSandbox_R2Sync` — Every minute: runs `scripts/r2-task-tick.ps1` (R2 evidence sync; verified healthy post-revocation).
+
+Startup sequence (bounded, dependency-aware): Docker Desktop launch/wait -> Kubernetes API wait -> sandbox/Falco status check -> local management backend on `127.0.0.1:5001` -> R2 scheduler ensure. Services use bounded timeouts to avoid hanging on unresponsive Docker/kubectl.
+
+### Emergency stop / restart commands
+
+```powershell
+# Stop background services (does not delete evidence/data)
+Stop-ScheduledTask -TaskName 'SecureContainerSandbox_Watchdog'
+Stop-ScheduledTask -TaskName 'SecureContainerSandbox_Startup'
+powershell -ExecutionPolicy Bypass -File scripts\r2-sync.ps1 stop
+
+# Start/recover
+Start-ScheduledTask -TaskName 'SecureContainerSandbox_Startup'
+Start-ScheduledTask -TaskName 'SecureContainerSandbox_Watchdog'
+powershell -ExecutionPolicy Bypass -File scripts\r2-sync.ps1 task-start
+
+# Backend only (foreground debug)
+$env:PYTHONPATH='C:\Final Year Project'; python scripts\serve_backend.py
+```
+
+### Limitations (honest)
+
+- **SMTP not configured**: password recovery is fail-closed until owner provides SMTP env vars; no simulated email.
+- **Docker Desktop was unresponsive during closure**: `docker info`/`kubectl` hung; scripts now use bounded timeouts, but full Docker/K8s/Falco auto-restore and controlled Windows restart acceptance were **not verified** in this pass. Do not claim unattended presentation readiness until a controlled restart passes with Docker healthy.
+- **R2 old-token revocation**: owner reported revoked; post-revocation connectivity/sync verified. Keep scheduler running only while production token remains valid.
+- **No commit/tag/push performed**.
+
+## Phase 2 SOC website and authentication
+
+The original Phase 1 dashboard remains at `/dashboard` in `website/`. A
+separate dark SOC interface is installed in `website-phase2/` and served at
+`/phase2`, `/login` and `/admin/login`. It uses only real backend APIs and has
+distinct User and Admin portals.
+
+Authentication is SQLite-backed with Argon2id password hashing, registration
+approval, server-side RBAC, expiring/revocable sessions, CSRF tokens, login
+throttling/lockout, password recovery, TOTP for administrators and recovery
+codes. There are no hardcoded credentials. Bootstrap an administrator with:
+
+```bash
+python -m phase2.admin_bootstrap
+```
+
+See `docs/PHASE2_IMPLEMENTATION_CHECKLIST.md` and the final implementation
+report for the current verification status.
 
 ## Platform Architecture
 
@@ -49,10 +119,10 @@ The project delivers **8 integrated security layers** (Phase 2):
 | **4** | Runtime Threat Detection | Falco monitoring, event normalization, MITRE ATT&CK mapping, stale-event rejection, alert deduplication |
 | **5** | Intelligent Incident Response | Alert reception, workload identity verification, risk assessment, workload isolation, replacement/recovery, dry-run mode |
 | **6** | Security Intelligence & Investigation | Incident centre, MITRE ATT&CK mapping, tamper-evident audit logs, threat intelligence, risk scoring, security analytics, notifications, disaster recovery |
-| **7** | Hybrid Cloud Security | S3 archival, CloudWatch logging, sync status, retry/failure handling, cloud health checks (fully local-first) |
+| **7** | Local Evidence & Retention | Local artifact retention on the host, artifact availability checks, local reports and audit evidence; optional host-side Cloudflare R2 mirror (local-first) |
 | **8** | Security Operations Dashboard | Full backend integration, live status, search/filter, incident details, severity indicators, analytics |
 
-The eight layers wrap the original **7-module enforcement path** (Containerization, Vulnerability Shield, Secure Sandbox, Runtime Protection, Automated Response, Cloud Integration, AI Analysis).
+The eight layers wrap the original **7-module enforcement path** (Containerization, Vulnerability Shield, Secure Sandbox, Runtime Protection, Automated Response, Local Evidence Archive, AI Analysis).
 
 ## Repository Layout
 
@@ -61,8 +131,10 @@ app/                 # Application source code (Flask)
 tests/               # Unit and integration tests
 scripts/             # Build, setup, automation, and sync scripts
 security/            # Vulnerability reports and security policies
-monitoring/          # Runtime monitoring, response, AI analysis, AWS config
-  monitoring/aws/    # AWS integration: IAM policy, .env.example, docs
+monitoring/          # Runtime monitoring, response, AI analysis, local artifacts
+  monitoring/alerts/ # Falco alert log (generated, gitignored)
+  monitoring/incidents/ # Module 5 incident audit log (generated, gitignored)
+  monitoring/analysis/  # AI analysis records (generated, gitignored)
 k8s/                 # Kubernetes manifests (added in Module 3)
 ai/                  # AI-assisted security analysis (advisory-only)
 docs/                # Architecture, reports, and presentation materials
@@ -107,13 +179,13 @@ that blocks deployment when HIGH or CRITICAL vulnerabilities are detected.
 
 ```bash
 # Build the image (if not already built)
-docker build -t secure-container-sandbox:v1 .
+docker build -t secure-container-sandbox:v5 .
 
 # Run the security gate (Linux / Git Bash)
 ./scripts/scan-image.sh
 
 # Or run directly with Python
-python security/gate.py --image secure-container-sandbox:v1
+python security/gate.py --image secure-container-sandbox:v5
 ```
 
 On Windows PowerShell:
@@ -155,7 +227,7 @@ enforced at the `restricted` level.
    (or verify with `docker desktop kubernetes status`).
 2. **kubectl** (bundled with Docker Desktop) — verify with
    `kubectl version --client` and `kubectl cluster-info`.
-3. The local image `secure-container-sandbox:v1` (Module 1). Docker
+3. The local image `secure-container-sandbox:v5` (Module 1). Docker
    Desktop Kubernetes uses the local Docker image store directly —
    the deployment sets `imagePullPolicy: IfNotPresent`, so **no
    registry push is required**.
@@ -164,8 +236,14 @@ enforced at the `restricted` level.
 
 ```bash
 kubectl apply -f k8s/namespace.yaml
+# ServiceAccount + read-only RBAC used by /api/sandbox (required by the
+# deployment's serviceAccountName).
+kubectl apply -f k8s/rbac.yaml
 kubectl apply -f k8s/deployment.yaml
 kubectl apply -f k8s/service.yaml
+# Default-deny ingress/egress allow-list (needs a CNI that enforces
+# NetworkPolicy; see k8s/network-policy.yaml).
+kubectl apply -f k8s/network-policy.yaml
 
 # Watch the pod come up
 kubectl -n secure-container-sandbox get pods -w
@@ -173,7 +251,7 @@ kubectl -n secure-container-sandbox get pods -w
 
 ### Access the application
 
-The Service is a **LoadBalancer**; Docker Desktop's bundled cloud provider
+The Service is a **LoadBalancer**; Docker Desktop's bundled local routing
 (desktop-cloud-provider-kind) maps the external IP to the local host:
 
 ```bash
@@ -318,64 +396,78 @@ Consumes Module 4 alerts and executes a deterministic, narrowly-scoped
 response policy. Response logic is fully separated from detection
 (`monitoring/response.py`).
 
-## Cloud Integration — AWS Archival (Module 6)
+## Local Evidence Archive (Module 6)
 
-AWS is an **archival/observability layer only**. It does not replace or
-control the local Kubernetes sandbox, the Trivy security gate, Falco
-detection, or the Module 5 automated response. Enforcement remains 100 %
-local and deterministic.
+Security artifacts are retained **locally on the host filesystem**. Local
+files are authoritative. An **optional, local-first mirror** can copy
+allow-listed evidence to a private Cloudflare R2 bucket through the
+host-side service; the mirror never deletes, moves, or rewrites local
+evidence. It is inert until an operator configures credentials.
 
-### AWS services used
+There is no AWS account, SDK, IAM, CloudWatch, or AWS CLI in this project.
+Cloudflare R2 is reached through its S3-compatible API with the maintained
+MinIO Python SDK (`minio==7.2.20`).
 
-| Service | Purpose |
-|---|---|
-| **Amazon S3** | Version-enabled archive bucket for incident logs, AI analysis logs, and reports. |
-| **Amazon CloudWatch Logs** | Mirror structured analysis records for centralized querying. |
-| **IAM** | Least-privilege user/role (see `monitoring/aws/iam-policy.json`). |
+> **Live validation verified:** real R2 authentication, synthetic upload,
+> listing, download, SHA-256 equality, and duplicate prevention succeeded.
+> No project evidence was uploaded. See
+> [`docs/R2_ARCHIVE.md`](./docs/R2_ARCHIVE.md).
 
-No other AWS services are used. No credentials are hardcoded in the repo.
+### What is retained locally
 
-### Prerequisites
+| Artifact | Location | Produced by |
+|---|---|---|
+| Runtime detection events | `monitoring/alerts/alert-log.jsonl` | Module 4 (Falco detector) |
+| Incident audit records | `monitoring/incidents/incident-log.jsonl` | Module 5 (automated response) |
+| AI analysis records | `monitoring/analysis/analysis-log.jsonl` | Module 7 (advisory analysis) |
+| Advisory reports | `docs/reports/*.md` | Module 7 |
+| Tamper-evident audit chain | `monitoring/audit/` | Phase 2 audit module |
+| Vulnerability reports | `security/reports/` | Module 2 (Trivy gate) |
 
-1. Install the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html).
-2. (Once) create an S3 bucket with versioning enabled and **no public access**,
-   e.g. `secure-sandbox-audit-<yourname>`.
-3. (Once) create an IAM user/role with the policy in `monitoring/aws/iam-policy.json`.
-4. Configure locally: `aws configure --profile secure-sandbox`
-5. Create `monitoring/aws/.env` from `monitoring/aws/.env.example` and set:
-   - `AWS_BUCKET`, `AWS_REGION`, and (optionally) `AWS_PROFILE`,
-     `AWS_LOG_GROUP`.
+Generated artifacts are gitignored. The dashboard reads these files
+directly, and the module status endpoint reports local availability.
+A missing artifact is reported as unavailable rather than fabricated.
 
-### Usage
+### Optional Cloudflare R2 mirror
+
+When configured, the host scheduler mirrors only the strict evidence
+allow-list (`monitoring/alerts`, `monitoring/incidents`,
+`monitoring/analysis`, `security/reports`, and opt-in categories) to the
+private `secure-container-evidence` bucket. Object keys are
+content-addressed (`<prefix>/<category>/<sha256>.<ext>`), so sync is
+idempotent. Uploads and downloads are SHA-256 verified, transient failures
+retry with capped backoff, and the SQLite ledger survives offline periods.
+Git-tracked evidence and credential-shaped files are excluded by default.
 
 ```bash
-# Dry-run first — ZERO AWS calls (safe to run anytime).
-./scripts/sync-to-aws.sh --dry-run
+# Secure local credential entry (hidden secret prompt; gitignored file)
+./scripts/r2-configure.sh
+# powershell -ExecutionPolicy Bypass -File scripts/r2-configure.ps1
 
-# Real sync (only when AWS is configured). Uploads:
-#   monitoring/incidents/incident-log.jsonl      -> s3://<bucket>/incidents/...
-#   monitoring/analysis/analysis-log.jsonl       -> s3://<bucket>/analysis/...
-#   docs/reports/*.md (if present)              -> s3://<bucket>/reports/...
-# A summary is also mirrored to the configured CloudWatch Logs group.
-./scripts/sync-to-aws.sh
+python -m r2_archive status --probe
+python -m r2_archive sync --mode full
+python -m r2_archive smoke        # synthetic, non-sensitive smoke test
+./scripts/r2-sync.sh start        # host-side automatic scheduler
 ```
 
-PowerShell: `..\scripts\sync-to-aws.ps1 --dry-run` / `..\scripts\analyze.ps1`.
+The dashboard shows the real connection, scheduler, ledger counts,
+categories, and offline-fallback state. It never holds a credential and
+never claims the Kubernetes pod can reach R2.
 
-If AWS configuration is missing, the scripts fail safely and perform **no**
-AWS operations. `.env` and `.secrets/` are gitignored — never committed.
+Documentation: [`docs/R2_ARCHIVE.md`](./docs/R2_ARCHIVE.md),
+[`docs/R2_ARCHITECTURE.md`](./docs/R2_ARCHITECTURE.md),
+[`docs/R2_SECURITY.md`](./docs/R2_SECURITY.md),
+[`docs/R2_TESTING.md`](./docs/R2_TESTING.md).
 
-### Expected monthly cost (student account)
+### Honest limitations
 
-- **S3:** ~$0.023/GB/month + $0.005/1 000 requests — effectively **$0** for a
-  year of JSONL (well under 10 MB), within the free tier.
-- **CloudWatch Logs:** covered by the free tier for small volumes (< $1/mo).
-- **IAM:** $0.
-
-### Removal
-
-Delete the bucket and IAM user/role you created. No cluster or pipeline
-components are affected.
+- Local retention is **not** off-host backup unless the optional mirror is
+  configured and a real upload succeeds.
+- Deleting the local repository removes the generated evidence unless it
+  is copied elsewhere separately.
+- R2 credentials are needed only for the optional mirror; Module 6 works
+  fully without them.
+- **Live R2 connectivity verified** with synthetic content; scheduler left stopped.
 
 ### Response policy
 
@@ -441,13 +533,13 @@ scoping, dry-run behavior, replacement verification, and failure handling.
 ### Build the image
 
 ```bash
-docker build -t secure-container-sandbox:v1 .
+docker build -t secure-container-sandbox:v5 .
 ```
 
 ### Run the container
 
 ```bash
-docker run -d --name secure-container-sandbox -p 5000:5000 secure-container-sandbox:v1
+docker run -d --name secure-container-sandbox -p 5000:5000 secure-container-sandbox:v5
 # Then visit http://127.0.0.1:5000
 ```
 
@@ -474,11 +566,27 @@ Or run a single test module:
 PYTHONPATH=. python -m unittest tests.test_app -v
 ```
 
+The optional R2 mirror has a dedicated 83-test suite (configuration,
+integrity, evidence selection, ledger, upload/download/dedupe/retry/offline,
+concurrency, scheduler, API auth, redaction, and frontend checks):
+
+```bash
+PYTHONPATH=. python -m unittest \
+  tests.test_r2_config tests.test_r2_integrity tests.test_r2_evidence \
+  tests.test_r2_ledger tests.test_r2_sync tests.test_r2_security \
+  tests.test_r2_api tests.test_r2_scheduler -v
+node tests/frontend_check.js
+node tests/frontend_offline_check.js
+```
+
+See [`docs/R2_TESTING.md`](./docs/R2_TESTING.md) for counts and live
+synthetic-validation results.
+
 ## Dashboard API & Hardening (Phase 7)
 
 The Flask backend exposes a read-only dashboard API (`app/api.py`, registered on
-the `/api` prefix) plus two **authenticated, rate-limited** mutating endpoints.
-It is the web-facing surface that the static S3 showcase (`website/`) polls.
+the `/api` prefix) plus one **authenticated, rate-limited** mutating endpoint.
+It is the web-facing surface that the static `website/` showcase polls.
 
 ### Endpoints
 
@@ -492,31 +600,54 @@ It is the web-facing surface that the static S3 showcase (`website/`) polls.
 | GET  | `/api/security/scan` | no | latest Trivy report |
 | GET  | `/api/ai/analysis` | no | AI advisory records (read-only) |
 | GET  | `/api/ai/reports` | no | advisory reports list |
-| GET  | `/api/aws/status` | no | AWS config presence only |
-| GET  | `/api/aws/logs` | no | server-side CloudWatch mirror (observability) |
 | GET  | `/api/config` | no | safe constants + capability flags |
-| POST | `/api/security/scan` | **Bearer token** | trigger a validated Trivy scan |
-| POST | `/api/aws/sync` | **Bearer token** | trigger the Module 6 archival sync (server-side) |
+| GET  | `/api/r2/status` | no | R2 status, metrics, categories, scheduler heartbeat |
+| GET  | `/api/r2/health` | no | live R2 connection probe |
+| GET  | `/api/r2/stats` | no | R2 metrics subset |
+| GET  | `/api/r2/objects` | **Bearer token** | ledger inventory; `?source=remote` lists R2 |
+| GET  | `/api/r2/pending` | **Bearer token** | pending/failed uploads |
+| GET  | `/api/r2/download` | **Bearer token** | SHA-256 verified evidence download |
+| POST | `/api/security/scan` | **Bearer token** | trigger a validated Trivy scan (host only; `503` in-cluster) |
+| POST | `/api/r2/sync` | **Bearer token** | manual `full`/`retry`/`verify` R2 sync |
 
 ### Hardening controls
 
-- **Authentication (mutating endpoints).** `POST /api/aws/sync` and
-  `POST /api/security/scan` require `Authorization: Bearer <SCS_ADMIN_TOKEN>`.
+- **Authentication (mutating endpoints).** `POST /api/security/scan` requires
+  `Authorization: Bearer <SCS_ADMIN_TOKEN>`.
   Token compares are constant-time (`hmac.compare_digest`). If the token is not
   configured the endpoints fail closed (`503 auth_not_configured`); a missing
   or wrong token returns `401`. Read-only endpoints stay open for the public
   dashboard.
-- **Rate limiting.** Fixed-window, per-token when authenticated and per-IP
-  otherwise. Returns `429` when exceeded. The static frontend never holds a
-  token, so browser-triggered writes are not possible by design.
+- **Rate limiting.** Fixed-window, keyed by a **hash** of the token when one is
+  presented and by client IP otherwise. Returns `429` when exceeded. Bucket
+  memory is capped (10 000 entries, oldest evicted) and pruning runs at most
+  once per second, so unique-token flooding cannot exhaust memory or CPU.
+  The static frontend never holds a token, so browser-triggered writes are not
+  possible by design.
 - **Exact-origin CORS.** Enabled only via `SCS_CORS_ORIGINS`
   (comma-separated exact origins). Non-listed origins get **no** CORS headers,
   and `Access-Control-Allow-Origin` is never `*`. `OPTIONS` preflight is
-  handled for mutating requests (`GET, POST, OPTIONS`).
+  handled for mutating requests (`GET, POST, OPTIONS`). A loopback-origin
+  convenience exception exists for the local static preview but is **off by
+  default**; enable it only in local development with
+  `SCS_CORS_DEV_LOOPBACK=1`.
 - **Structured access logging.** Every request is appended as one JSON line to
   `logs/api-access.jsonl` (or `SCS_ACCESS_LOG`). The log records method, path,
   status, duration, and a hashed client identifier — it **never** contains
-  Authorization headers, request bodies, or credentials.
+  Authorization headers, request bodies, or credentials. `auth` is `true` only
+  for requests that actually presented a valid token; open reads are logged as
+  anonymous.
+
+### Dashboard data source
+
+The detector, responder, and AI analysis run **outside** the cluster (on the
+host), so their JSONL artifacts live in `monitoring/`. The hardened pod runs
+with a read-only root filesystem and does not mount those paths: an in-cluster
+dashboard therefore serves a **snapshot baked at image build time**. For live
+detections, incidents, and analysis, run the dashboard on the host
+(`python app/app.py`, see Quick Start) or populate the files before building the
+image. The deployment comments document this boundary, and the API reports the
+scan endpoint as unavailable in-cluster rather than failing with a 500.
 
 ### Configuration environment variables
 
@@ -524,15 +655,19 @@ It is the web-facing surface that the static S3 showcase (`website/`) polls.
 |---|---|---|
 | `SCS_ADMIN_TOKEN` | *(unset)* | bearer token required for mutating endpoints |
 | `SCS_CORS_ORIGINS` | *(unset)* | comma-separated exact origins allowed CORS |
+| `SCS_CORS_DEV_LOOPBACK` | `0` | set to `1` to allow any loopback HTTP origin (local preview only) |
 | `SCS_RATE_LIMIT_ENABLED` | `1` | set to `0`/`false` to disable rate limiting |
 | `SCS_RATE_LIMIT_READS` | `1000` | read requests/minute per client |
 | `SCS_RATE_LIMIT_WRITES` | `300` | mutating requests/minute per client |
+| `SCS_TRUST_PROXY` | `0` | set to `1` only behind a trusted proxy that sets `X-Forwarded-For` |
 | `SCS_ACCESS_LOG` | `logs/api-access.jsonl` | access-log JSONL path |
 
 > **Deployment note.** For any non-local deployment run the app behind an HTTPS
 > reverse proxy with a production WSGI server (e.g. `gunicorn`) and set
-> `SCS_CORS_ORIGINS` to the S3 website origin. Never set `SCS_ADMIN_TOKEN` to a
-> value committed to the repository, and never ship it inside `website/`.
+> `SCS_CORS_ORIGINS` to the deployed website origin. Set `SCS_TRUST_PROXY=1` only when
+> that proxy is trusted to supply `X-Forwarded-For`; otherwise every client
+> shares the proxy's rate-limit bucket. Never set `SCS_ADMIN_TOKEN` to a value
+> committed to the repository, and never ship it inside `website/`.
 
 ## License
 

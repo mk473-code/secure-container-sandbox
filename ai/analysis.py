@@ -26,6 +26,7 @@ from ai.schemas import (
     validate_analysis_record,
 )
 from ai.providers.local_rulebased import RuleBasedProvider
+from ai.safety import interpretation_notice
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_INCIDENT_LOG = PROJECT_ROOT / "monitoring" / "incidents" / "incident-log.jsonl"
@@ -64,7 +65,7 @@ def analyze_one(incident: dict, provider: Provider,
     degrades gracefully to the rule-based record (degraded=True).
     """
     if provider is None or isinstance(provider, RuleBasedProvider):
-        return rule_based_analysis(incident)
+        return interpretation_notice(rule_based_analysis(incident))
 
     fallback_record = rule_based_analysis(incident)
     try:
@@ -73,12 +74,12 @@ def analyze_one(incident: dict, provider: Provider,
         record = _parse_provider_response(text, incident, fallback_record)
         record["model"] = model or getattr(provider, "name", "unknown")
         record["degraded"] = False
-        return record
+        return interpretation_notice(record)
     except Exception:  # noqa: BLE001 - any provider failure -> fallback
         record = dict(fallback_record)
         record["model"] = getattr(provider, "name", "unknown")
         record["degraded"] = True
-        return record
+        return interpretation_notice(record)
 
 
 def analyze_incidents(incidents: list[dict], provider: Provider = None,
