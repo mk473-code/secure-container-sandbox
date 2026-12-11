@@ -117,6 +117,21 @@ function Start-Backend {
     Set-Failure 'backend start did not become healthy within 60s'
 }
 
+function Test-TraceeCollector {
+    $procs = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -like '*tracee_windows_collector.py*' }
+    return [bool]$procs
+}
+function Start-TraceeCollector {
+    $script = Join-Path $Root 'scripts\tracee_windows_collector.py'
+    if (-not (Test-Path $script)) { Write-Log 'tracee collector script missing'; return }
+    if (Test-TraceeCollector) { Write-Log 'tracee collector already running'; return }
+    if (-not $PythonExe) { Write-Log 'python not found for tracee collector'; return }
+    $out = Join-Path $LogDir 'tracee-windows-collector.out.log'; $err = Join-Path $LogDir 'tracee-windows-collector.err.log'
+    foreach ($f in @($out,$err)) { if ((Test-Path $f) -and ((Get-Item $f).Length -gt 5MB)) { Move-Item $f ($f + '.1') -Force -ErrorAction SilentlyContinue } }
+    Write-Log 'stage=tracee_collector_start'
+    try { Start-Process -FilePath $PythonExe -ArgumentList ('"' + $script + '"') -WorkingDirectory $Root -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err | Out-Null; Write-Log 'tracee collector started' } catch { Write-Log ('tracee collector start failed: ' + $_.Exception.Message) }
+}
+
 Write-Log 'stage=startup_begin'
 try {
     if (-not (Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue)) {
@@ -146,6 +161,11 @@ try {
                 Write-Log ("sandbox deployment: " + $(if ($dep -and $dep.code -eq 0 -and $dep.text.Trim()) { 'present' } else { 'MISSING/UNKNOWN' }))
             }
         } else { Set-Failure 'kubernetes API NOT ready' }
+    }
+
+    if ($script:ExitCode -eq 0) {
+        Write-Log 'stage=ensure_tracee_collector'
+        Start-TraceeCollector
     }
 
     Write-Log 'stage=ensure_tasks'

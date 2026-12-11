@@ -127,4 +127,6 @@ scripts/add_test.py
 monitoring/alerts/tracee-dedup.sqlite3
 monitoring/alerts/falco-monitor-state.json
 monitoring/alerts/*.sqlite3
+monitoring/alerts/tracee-windows-collector-state.json
+data/host_status_snapshot.json
 
