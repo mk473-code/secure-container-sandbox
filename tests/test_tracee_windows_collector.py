@@ -81,3 +81,45 @@ def test_normalize_alert_shape():
     assert alert["namespace"] == "secure-container-sandbox"
     assert alert["container_id"] == _ident()["container_id"]
     assert "SCS_CONTINUOUS_TRACEE_VERIFY_2" in alert["output"]
+
+
+def test_ordinary_execve_is_not_classified_as_security_threat():
+    alert = m.normalize_alert(_ev(pathname="/usr/local/bin/python", argv=["python", "app/app.py"]), _ident())
+    assert alert["rule"] == "Sandbox Exec Observed"
+    assert alert["severity"] == "INFO"
+    assert alert["priority"] == "INFO"
+
+
+def test_suspicious_execve_is_escalated():
+    alert = m.normalize_alert(_ev(pathname="/usr/bin/wget", argv=["wget", "http://example.invalid/x"]), _ident())
+    assert alert["rule"] == "Sandbox Unexpected Binary Execution"
+    assert alert["severity"] == "WARNING"
+
+
+def test_identity_refresh_after_pod_restart_accepts_new_cgroup_ids():
+    old_ident = _ident()
+    new_ident = _ident()
+    new_ident["container_id"] = "newcontainer" * 5
+    new_ident["cgroup_ids"] = [77777]
+    ev = _ev(cgid=77777)
+    ok_old, reason_old = m.event_matches_sandbox(ev, old_ident)
+    ok_new, reason_new = m.event_matches_sandbox(ev, new_ident)
+    assert ok_old is False and reason_old == "cgroup_mismatch"
+    assert ok_new is True and reason_new == "sandbox_identity_match"
+
+
+def test_update_snapshot_marks_running_and_stopped(tmp_path, monkeypatch):
+    snap = tmp_path / "host_status_snapshot.json"
+    monkeypatch.setattr(m, "SNAPSHOT_FILE", snap)
+    m.update_snapshot(True, "running", "tracee collector running; matched=1", "2026-12-11T14:00:10Z")
+    data = __import__("json").loads(snap.read_text(encoding="utf-8"))
+    svc = data["services"][0]
+    assert svc["name"] == "scs-phase2-tracee"
+    assert svc["running"] is True
+    assert svc["health"] == "running"
+    assert svc["last_event_at"] == "2026-12-11T14:00:10Z"
+    m.update_snapshot(False, "restarting", "tracee restarting", "2026-12-11T14:00:10Z")
+    data2 = __import__("json").loads(snap.read_text(encoding="utf-8"))
+    svc2 = data2["services"][0]
+    assert svc2["running"] is False
+    assert svc2["health"] == "restarting"
