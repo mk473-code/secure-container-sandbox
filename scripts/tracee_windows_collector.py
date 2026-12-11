@@ -56,59 +56,74 @@ def get_engine_id() -> str:
 
 
 def resolve_sandbox_identity() -> dict:
-    # Trusted local resolution only.
+    # Trusted local resolution only. Uses immutable container ID + pod UID + cgroup IDs.
     r = _run(["docker", "exec", KIND_NODE, "sh", "-c",
               f"CID=$(crictl ps --name {CONTAINER_NAME} -q | head -1); "
-              "PID=$(crictl inspect $CID 2>/dev/null | awk -F: '/\"pid\"/ {gsub(/[^0-9]/,\"\",$2); if($2>1){print $2; exit}}'); "
-              "CG=$(cat /proc/$PID/cgroup 2>/dev/null | head -1); "
-              "echo CID=$CID; echo CG=$CG; echo PID=$PID"], timeout=20)
+              "PODID=$(crictl inspect $CID 2>/dev/null | grep podSandboxId | head -1 | grep -o '[a-f0-9]\\{8,\\}'); "
+              "CGPATH=$(find /sys/fs/cgroup -name \"*${CID}*\" -type d 2>/dev/null | head -1); "
+              "CGID=$(stat -c %i \"$CGPATH\" 2>/dev/null); "
+              "CHILD_IDS=$(find \"$CGPATH\" -type d 2>/dev/null | while read d; do stat -c %i \"$d\" 2>/dev/null; done | tr '\\n' ','); "
+              "echo CID=$CID; echo PODID=$PODID; echo CGPATH=$CGPATH; echo CGID=$CGID; echo CHILD_IDS=$CHILD_IDS"], timeout=25)
     out = (r.stdout or "")
-    m_cid = re.search(r"CID=([a-f0-9]+)", out)
-    m_cg = re.search(r"CG=(.+)", out)
+    m_cid = re.search(r"CID=([a-f0-9]{12,})", out)
+    m_pod = re.search(r"PODID=([a-f0-9]{8,})", out)
+    m_cgpath = re.search(r"CGPATH=(.+)", out)
+    m_cgid = re.search(r"CGID=([0-9]+)", out)
+    m_child = re.search(r"CHILD_IDS=([0-9,]+)", out)
     container_id = m_cid.group(1) if m_cid else ""
-    cgroup_path = m_cg.group(1).strip() if m_cg else ""
-    # pod hostname (actual pod may have truncated hostname in tracee)
+    pod_sandbox_id = m_pod.group(1) if m_pod else ""
+    cgroup_path = m_cgpath.group(1).strip() if m_cgpath else ""
+    cgroup_ids = set()
+    if m_cgid: cgroup_ids.add(int(m_cgid.group(1)))
+    if m_child:
+        for part in m_child.group(1).split(','):
+            part = part.strip()
+            if part.isdigit(): cgroup_ids.add(int(part))
     pod_hostname = POD
-    pod_hostname_short = POD[:15]  # linux utsname truncation commonly 15 chars
-    if not container_id or not cgroup_path:
-        raise RuntimeError(f"sandbox_identity_unresolved:{out[:200]}")
+    pod_hostname_short = POD[:15]
+    if not container_id or not cgroup_path or not cgroup_ids:
+        raise RuntimeError(f"sandbox_identity_unresolved:{out[:250]}")
     return {
         "pod_name": POD,
         "pod_hostname": pod_hostname,
         "pod_hostname_short": pod_hostname_short,
         "container_id": container_id,
+        "pod_sandbox_id": pod_sandbox_id,
         "cgroup_path": cgroup_path,
+        "cgroup_ids": sorted(cgroup_ids),
         "namespace": NS,
         "container_name": CONTAINER_NAME,
+        "resolved_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
 def event_matches_sandbox(ev: dict, ident: dict) -> tuple[bool, str]:
-    # Strict identity: must be an event from the actual sandbox pod.
+    # Strict identity: must match actual sandbox pod hostname AND sandbox cgroup identity.
     host = str(ev.get("hostName") or "")
-    # tracee may truncate host uts name to 15 chars
     allowed_hosts = {ident["pod_hostname"], ident["pod_hostname_short"], ident["pod_hostname"][:15]}
     if host not in allowed_hosts:
         return False, "hostname_mismatch"
-    # Must have execve-like runtime event
     ev_name = str(ev.get("eventName") or "")
     if ev_name not in ("execve", "sched_process_exec"):
         return False, "event_type_not_allowed"
-    # Require a pathname/argv (real exec) - avoid empty noise
     args = ev.get("args") or []
     pathname = ""
-    argv = None
     for a in args:
         if isinstance(a, dict) and a.get("name") == "pathname":
             pathname = str(a.get("value") or "")
-        if isinstance(a, dict) and a.get("name") == "argv":
-            argv = a.get("value")
     if not pathname:
         return False, "missing_pathname"
-    # cgroup identity: if we have numeric cgroupId, we accept because hostname already matched the pod
-    # AND we additionally verify pod is still the same sandbox pod (resolved identity is trusted).
-    # This is strict to pod identity (hostname == sandbox pod hostname) and rejects docker-desktop host events.
-    return True, "sandbox_pod_hostname_match"
+    # Immutable cgroup identity check (reject spoofed hostname / unrelated cgroup)
+    allowed_cgids = set(int(x) for x in (ident.get("cgroup_ids") or []) if isinstance(x, int) or str(x).isdigit())
+    ev_cgid = ev.get("cgroupId")
+    if not allowed_cgids:
+        return False, "identity_unverified"
+    if not isinstance(ev_cgid, int):
+        return False, "missing_cgroup_id"
+    if ev_cgid not in allowed_cgids:
+        # refresh hint handled by caller; reject now
+        return False, "cgroup_mismatch"
+    return True, "sandbox_identity_match"
 
 
 def normalize_alert(ev: dict, ident: dict) -> dict:
@@ -236,14 +251,30 @@ def main():
     state.update({"engine_id": engine, "sandbox_container_id": ident["container_id"], "pod": ident["pod_name"], "started_at": datetime.now(timezone.utc).isoformat()})
     save_state(state)
 
+    last_identity_refresh = time.time()
     while not STOP:
         proc = None
         try:
+            # Refresh identity before start (pod restart safe)
+            try:
+                ident = resolve_sandbox_identity()
+                log(f"identity_resolved pod={ident['pod_name']} container={ident['container_id'][:12]} cgroups={len(ident.get('cgroup_ids',[]))}")
+            except Exception as ie:
+                log(f"identity_resolve_failed {ie}")
+                update_snapshot(False, "identity_unresolved", str(ie), state.get('last_match_at'))
+                time.sleep(RESTART_DELAY)
+                continue
             proc = start_tracee()
             log("tracee_started")
             update_snapshot(True, "running", f"tracee collector running; pod={ident['pod_name']} container={ident['container_id'][:12]}", state.get('last_match_at'))
             for line in proc.stdout:
                 if STOP: break
+                if time.time() - last_identity_refresh > 120:
+                    try:
+                        ident = resolve_sandbox_identity()
+                        last_identity_refresh = time.time()
+                    except Exception as ie:
+                        log(f"identity_refresh_failed {ie}")
                 line=line.strip()
                 if not line or not line.startswith("{"):
                     continue
@@ -253,7 +284,16 @@ def main():
                     continue
                 ok, reason = event_matches_sandbox(ev, ident)
                 if not ok:
-                    continue
+                    # on cgroup mismatch, try one refresh (pod restart case)
+                    if reason == "cgroup_mismatch":
+                        try:
+                            ident = resolve_sandbox_identity()
+                            last_identity_refresh = time.time()
+                            ok, reason = event_matches_sandbox(ev, ident)
+                        except Exception:
+                            ok = False
+                    if not ok:
+                        continue
                 # dedup
                 key = hashlib.sha256(json.dumps({
                     "t": ev.get("timestamp"), "p": ev.get("hostProcessId"), "n": ev.get("eventName"),
