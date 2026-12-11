@@ -212,8 +212,12 @@ def _collect_image_identity_digests(image_ref: str | None, image_id: str | None)
                 capture_output=True, text=True, timeout=10)
             if cp.returncode == 0 and cp.stdout:
                 import re as _re
-                for m in _re.findall(r"sha256:[0-9a-f]{64}", cp.stdout.lower()):
-                    digests.add(m)
+                # Collect only index/manifest digests (identity), not config/layer digests.
+                for line in cp.stdout.lower().splitlines():
+                    if "index" in line or "manifest" in line:
+                        for m in _re.findall(r"sha256:[0-9a-f]{64}", line):
+                            digests.add(m)
+                # Fallback: if no manifest/index lines parsed, do not guess.
         except Exception:
             pass
     # Also resolve by docker exec ctr images ls for matching image IDs
@@ -237,8 +241,10 @@ def _collect_image_identity_digests(image_ref: str | None, image_id: str | None)
                                     capture_output=True, text=True, timeout=10)
                                 if cp2.returncode == 0:
                                     import re as _re
-                                    for m in _re.findall(r"sha256:[0-9a-f]{64}", cp2.stdout.lower()):
-                                        digests.add(m)
+                                    for line in cp2.stdout.lower().splitlines():
+                                        if "index" in line or "manifest" in line:
+                                            for m in _re.findall(r"sha256:[0-9a-f]{64}", line):
+                                                digests.add(m)
                             except Exception:
                                 pass
         except Exception:

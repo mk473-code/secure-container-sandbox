@@ -163,5 +163,106 @@ class Phase2ApiTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
 
 
+class VulnImageIdentityTestCase(unittest.TestCase):
+    """Focused regression: vulnerability evidence identity must be verified."""
+
+    def _mock_ctr_inspect(self, stdout: str, rc: int = 0, known_refs: set[str] | None = None):
+        import subprocess
+
+        def fake_run(cmd, *a, **kw):
+            # Only mock the kind/containerd inspect calls; fail others safely.
+            if isinstance(cmd, list) and "ctr" in cmd and "inspect" in cmd:
+                ref = str(cmd[-1])
+                if known_refs is not None and not any(k in ref for k in known_refs):
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not-found")
+                return subprocess.CompletedProcess(cmd, rc, stdout=stdout, stderr="")
+            if isinstance(cmd, list) and "ctr" in cmd and "images" in cmd and "ls" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not-mocked")
+
+        return fake_run
+
+    def test_exact_image_id_match_is_current(self):
+        report = {"available": True, "image_id": "sha256:" + "a" * 64, "artifact": "img:rc4"}
+        out = phase2_api_mod._classify_vuln_evidence(report, "img:rc4", "sha256:" + "a" * 64)
+        self.assertEqual(out["evidence_status"], "current")
+        self.assertTrue(out["current_for_deployed_image"])
+        self.assertEqual(out["identity_match"], "exact_image_id_match")
+        self.assertIsNone(out["reason"])
+
+    def test_nested_index_digest_match_is_current(self):
+        # Real case shape: deployed outer index wraps report inner index.
+        deployed = "sha256:" + "b" * 64
+        report_id = "sha256:" + "c" * 64
+        ctr_stdout = f"""
+import-2026-12-04@{deployed}
+└── application/vnd.oci.image.index.v1+json @{deployed}
+    └── application/vnd.oci.image.index.v1+json @{report_id}
+        ├── application/vnd.oci.image.manifest.v1+json @sha256:{'d' * 64}
+        │   │    Platform: linux/amd64
+        │   ├── application/vnd.oci.image.config.v1+json @sha256:{'e' * 64}
+"""
+        from unittest.mock import patch
+
+        with patch.object(phase2_api_mod.subprocess, "run", side_effect=self._mock_ctr_inspect(
+            ctr_stdout, known_refs={deployed, "scs-deployed:test"})):
+            out = phase2_api_mod._classify_vuln_evidence(
+                {"available": True, "image_id": report_id, "artifact": "img:rc4"},
+                "docker.io/library/scs-deployed:test", deployed)
+        self.assertEqual(out["evidence_status"], "current")
+        self.assertTrue(out["current_for_deployed_image"])
+        self.assertEqual(out["identity_match"], "nested_manifest_digest_match")
+        self.assertIsNone(out["reason"])
+
+    def test_unrelated_image_digest_is_rejected(self):
+        deployed = "sha256:" + "1" * 64
+        report_id = "sha256:" + "2" * 64
+        unrelated_tree = f"""
+import@{deployed}
+└── application/vnd.oci.image.index.v1+json @{deployed}
+    └── application/vnd.oci.image.manifest.v1+json @sha256:{'3' * 64}
+        │    Platform: linux/amd64
+"""
+        from unittest.mock import patch
+
+        with patch.object(phase2_api_mod.subprocess, "run", side_effect=self._mock_ctr_inspect(
+            unrelated_tree, known_refs={deployed, "scs-deployed:test"})):
+            out = phase2_api_mod._classify_vuln_evidence(
+                {"available": True, "image_id": report_id, "artifact": "other:image"},
+                "docker.io/library/scs-deployed:test", deployed)
+        self.assertEqual(out["evidence_status"], "historical_mismatch")
+        self.assertFalse(out["current_for_deployed_image"])
+        self.assertEqual(out["reason"], "scan_image_id_mismatch")
+
+    def test_incorrect_platform_manifest_digest_not_in_deployed_tree_is_rejected(self):
+        # Report was for a different-platform manifest (arm64) whose digest is NOT
+        # present in the deployed linux/amd64 image identity tree => must not match.
+        deployed = "sha256:" + "a1" + "0" * 62
+        report_arm64_manifest = "sha256:" + "b2" + "0" * 62
+        deployed_tree = f"""
+import@{deployed}
+└── application/vnd.oci.image.index.v1+json @{deployed}
+    └── application/vnd.oci.image.manifest.v1+json @sha256:{'c3' + '0' * 62}
+        │    Platform: linux/amd64
+"""
+        from unittest.mock import patch
+
+        with patch.object(phase2_api_mod.subprocess, "run", side_effect=self._mock_ctr_inspect(
+            deployed_tree, known_refs={deployed, "scs-deployed:test"})):
+            out = phase2_api_mod._classify_vuln_evidence(
+                {"available": True, "image_id": report_arm64_manifest, "artifact": "img:arm64"},
+                "docker.io/library/scs-deployed:test", deployed)
+        self.assertEqual(out["evidence_status"], "historical_mismatch")
+        self.assertFalse(out["current_for_deployed_image"])
+        self.assertEqual(out["reason"], "scan_image_id_mismatch")
+
+    def test_missing_verified_identity_is_not_reported_current(self):
+        report = {"available": True, "image_id": None, "artifact": "img:rc4"}
+        out = phase2_api_mod._classify_vuln_evidence(report, "img:rc4", None)
+        self.assertEqual(out["evidence_status"], "unverified_identity")
+        self.assertFalse(out["current_for_deployed_image"])
+        self.assertEqual(out["reason"], "missing_verified_image_identity")
+
+
 if __name__ == "__main__":
     unittest.main()
