@@ -1,0 +1,10 @@
+[Unit]
+Description=SCS Phase 2 R2 Sync (one cycle)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/scs-phase2/scs-phase2-r2-sync.sh once 600
+User=root
+Group=root

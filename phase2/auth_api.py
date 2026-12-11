@@ -22,7 +22,9 @@ changes additionally require the bearer token or the HttpOnly session cookie.
 from __future__ import annotations
 
 import hmac
+import json
 import secrets
+import time
 from functools import wraps
 from typing import Any, Callable, Dict, Optional, Tuple
 
@@ -158,6 +160,38 @@ def _bearer_token() -> Optional[str]:
     return request.cookies.get(_AUTH_COOKIE)
 
 
+def _expire_access_grants(store: AuthStore) -> None:
+    # Enforce expiry during authorization checks (non-destructive, best-effort).
+    # Only request-managed grants are removed; legitimate admin-assigned permissions/workloads are preserved.
+    try:
+        now = time.time()
+        with store._connection(write=True) as conn:
+            rows = conn.execute(
+                """SELECT name FROM sqlite_master WHERE type='table' AND name='access_requests'"""
+            ).fetchone()
+            if not rows:
+                return
+            expired_rows = conn.execute(
+                """SELECT DISTINCT requester_user_id FROM access_requests
+                   WHERE status IN ('approved','partially_approved') AND expires_at IS NOT NULL AND expires_at <= ?""",
+                (now,)).fetchall()
+            if not expired_rows:
+                return
+            conn.execute(
+                """UPDATE access_requests SET status='expired', updated_at=? WHERE status IN ('approved','partially_approved') AND expires_at IS NOT NULL AND expires_at <= ?""",
+                (now, now))
+            for r in expired_rows:
+                uid = int(r["requester_user_id"])
+                try:
+                    from .requests_api import _sync_user_grants as _sync_req_grants
+                    _sync_req_grants(conn, uid, now)
+                except Exception:
+                    # fail-safe: do not remove unrelated grants; leave as-is
+                    continue
+    except Exception:
+        return
+
+
 def _authenticate(require_csrf: bool) -> Tuple[Optional[Dict[str, Any]], Any]:
     """Return ``(session_info, error_response)`` for a request."""
     store = _store()
@@ -165,6 +199,11 @@ def _authenticate(require_csrf: bool) -> Tuple[Optional[Dict[str, Any]], Any]:
     if sess is None:
         return None, _fail("unauthorized", "Authentication required", 401)
 
+    _expire_access_grants(store)
+    # Refresh user snapshot after possible expiry sync
+    fresh = store.get_user(sess["user"]["id"])
+    if fresh:
+        sess["user"] = fresh
     user = sess["user"]
     if user["status"] != "active":
         code = "account_suspended" if user["status"] == "suspended" else "account_pending"
@@ -287,6 +326,14 @@ def _apply_cookie_policy(response):
 def _issue_session(user: Dict[str, Any]) -> Any:
     """Rotate CSRF/session state and create a new server-side session."""
     store = _store()
+    # Revoke existing presented session on successful account switch to a different user.
+    existing = store.get_session(_bearer_token())
+    if existing is not None and existing["user"]["id"] != user["id"]:
+        store.revoke_session_hash(existing["token_hash"])
+        store.audit("login_replaced_session", "success",
+                    user_id=existing["user"]["id"], username=existing["user"]["username"],
+                    ip=_client_ip(), user_agent=_user_agent(),
+                    detail={"reason": "account_switch", "new_user_id": user["id"]})
     # Session fixation prevention: discard any pre-authentication session state,
     # including a cookie value an attacker may have planted.
     session.clear()
@@ -355,6 +402,13 @@ def login():
     username = data.get("username")
     password = data.get("password")
 
+    # Account-switch / stale-session safety: clear any existing browser auth cookie
+    # on login attempts so failed/stale account switches do not retain privileged UI state.
+    # Existing server-side session is revoked only when a replacement session is issued.
+    existing = store.get_session(_bearer_token())
+    g.clear_auth_cookie = True
+    g.auth_cookie_token = None
+
     # Step 2 of MFA: exchange a short-lived challenge for a full session.
     mfa_token = data.get("mfa_token")
     if mfa_token is not None:
@@ -370,6 +424,7 @@ def login():
             return _fail(code, "Account is not active", 403)
         code = data.get("code")
         if not store.verify_totp(user_id, code if isinstance(code, str) else ""):
+            store.record_failed_login(user["username"], ip)
             store.audit(
                 "login_mfa",
                 "failure",
@@ -501,12 +556,14 @@ def logout(sess: Dict[str, Any]):
 @require_auth
 def me(sess: Dict[str, Any]):
     user = sess["user"]
+    mfa_enrollment_required = bool(user["role"] == "admin" and not user.get("totp_enabled"))
     return _json(
         True,
         data={
             "user": user,
             "permissions": user["permissions"],
             "is_admin": user["role"] == "admin",
+            "mfa_enrollment_required": mfa_enrollment_required,
             "totp_enabled": user["totp_enabled"],
             "session_expires_at": sess["expires_at"],
         },

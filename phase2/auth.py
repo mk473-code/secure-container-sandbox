@@ -402,6 +402,36 @@ class AuthStore:
                    detail TEXT
                )""",
             "CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts)",
+            """CREATE TABLE IF NOT EXISTS access_requests (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   requester_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                   resource TEXT NOT NULL,
+                   requested_permission TEXT NOT NULL,
+                   reason TEXT NOT NULL,
+                   duration_hours INTEGER,
+                   status TEXT NOT NULL CHECK (status IN ('pending','approved','partially_approved','rejected','revoked','expired','cancelled')),
+                   decision_note TEXT,
+                   decided_by INTEGER REFERENCES users(id),
+                   decided_at REAL,
+                   expires_at REAL,
+                   created_at REAL NOT NULL,
+                   updated_at REAL NOT NULL
+               )""",
+            "CREATE INDEX IF NOT EXISTS idx_access_requests_user ON access_requests(requester_user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status)",
+            """CREATE TABLE IF NOT EXISTS support_tickets (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   requester_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                   subject TEXT NOT NULL,
+                   message TEXT NOT NULL,
+                   status TEXT NOT NULL CHECK (status IN ('open','in_progress','answered','closed')),
+                   admin_reply TEXT,
+                   replied_by INTEGER REFERENCES users(id),
+                   created_at REAL NOT NULL,
+                   updated_at REAL NOT NULL
+               )""",
+            "CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(requester_user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status)",
         )
         with self._connection(write=True) as conn:
             for statement in statements:

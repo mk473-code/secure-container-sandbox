@@ -1,0 +1,160 @@
+name: scs-phase2
+
+# Phase 2 Docker Engine / Docker Compose deployment (separate from Phase 1 K8s).
+# Preserves K8s manifests for rollback/reference. No credentials baked into images.
+
+services:
+  sandbox:
+    image: secure-container-sandbox:phase2-sandbox-rc4
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: sandbox
+    container_name: scs-phase2-sandbox
+    hostname: scs-phase2-sandbox
+    # No direct host port mapping: sandbox stays on internal-only network.
+    # Host access is provided by sandbox_proxy on localhost:5500.
+    environment:
+      SCS_PHASE2_MODE: sandbox
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    user: "100:101"
+    networks:
+      - sandbox_internal
+    restart: "no"
+    init: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 256m
+    cpus: 0.50
+    pids_limit: 128
+
+  sandbox_proxy:
+    image: secure-container-sandbox:phase2-proxy-patched
+    build:
+      context: .
+      dockerfile: phase2/Dockerfile.sandbox-proxy
+    container_name: scs-phase2-sandbox-proxy
+    hostname: scs-phase2-sandbox-proxy
+    depends_on:
+      sandbox:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5500:8080"
+    volumes:
+      - ./phase2/sandbox-proxy.conf:/etc/nginx/conf.d/default.conf:ro
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=16m
+      - /var/cache/nginx:noexec,nosuid,nodev,size=16m
+      - /var/run:noexec,nosuid,nodev,size=8m
+      - /run:noexec,nosuid,nodev,size=8m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # nginx-unprivileged runs as non-root (uid 101) by default; keep explicit.
+    user: "101:101"
+    networks:
+      - sandbox_internal
+      - sandbox_ingress
+    restart: "no"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+
+  management:
+    image: secure-container-sandbox:phase2-management-rc15-task10f
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: management
+    container_name: scs-phase2-management
+    hostname: scs-phase2-management
+    ports:
+      - "127.0.0.1:5001:5000"
+    env_file:
+      # Optional runtime config (R2/Brevo/etc.). Not baked into image; do not commit secrets.
+      - path: ${SCS_PHASE2_HOST_ROOT:-.}/monitoring/r2/r2.env
+        required: true
+      - path: ${SCS_PHASE2_HOST_ROOT:-.}/monitoring/phase2/email.env
+        required: true
+    environment:
+      SCS_PHASE2_MODE: full
+      SCS_PHASE2_STATE_DIR: /app/monitoring/phase2
+      SCS_SANDBOX_RUNTIME: docker
+      SCS_DOCKER_SANDBOX_CONTAINER: scs-phase2-sandbox
+      SCS_DOCKER_SANDBOX_SERVICE: sandbox
+      # Management reaches sandbox only via the hardened proxy (no direct sandbox network access).
+      RESPONSE_HEALTH_URL: http://sandbox_proxy:8080/health
+      RESPONSE_TARGET_ENGINE: docker
+      # Sanitized recovery status publication (read-only). Never mount tx/signing-key dirs.
+      SCS_RECOVERY_STATUS_FILE: /app/monitoring/response_public/recovery-status.json
+    volumes:
+      # Runtime state only (not baked into images). Keep credentials/auth DB out of image.
+      # For native Linux deployment set SCS_PHASE2_HOST_ROOT to a Linux-owned state root (see deployment steps).
+      - ${SCS_PHASE2_HOST_ROOT:-.}/monitoring/phase2:/app/monitoring/phase2
+      # Trusted host-generated runtime status snapshot (read-only to management).
+      - /var/lib/scs-phase2/runtime_status:/app/monitoring/runtime_status:ro
+      # Sanitized recovery status publication directory (read-only mount; directory, not file).
+      - /var/lib/scs-phase2/response-public:/app/monitoring/response_public:ro
+      - ${SCS_PHASE2_HOST_ROOT:-.}/monitoring/alerts:/app/monitoring/alerts
+      - ${SCS_PHASE2_HOST_ROOT:-.}/monitoring/incidents:/app/monitoring/incidents
+      - ${SCS_PHASE2_HOST_ROOT:-.}/monitoring/analysis:/app/monitoring/analysis
+      - ${SCS_PHASE2_HOST_ROOT:-.}/monitoring/audit:/app/monitoring/audit
+      - ${SCS_PHASE2_HOST_ROOT:-.}/monitoring/r2:/app/monitoring/r2
+      - ${SCS_PHASE2_HOST_ROOT:-.}/security/reports:/app/security/reports
+      - ${SCS_PHASE2_HOST_ROOT:-.}/logs:/app/logs
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    user: "100:101"
+    networks:
+      # No sandbox_internal: prevents sandbox from reaching privileged management APIs.
+      - sandbox_ingress
+      - management_external
+    depends_on:
+      sandbox_proxy:
+        condition: service_healthy
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    mem_limit: 512m
+    cpus: 1.00
+    pids_limit: 256
+
+networks:
+  # Sandbox has no external internet route (internal network). Host access via proxy only.
+  sandbox_internal:
+    driver: bridge
+    internal: true
+  # Ingress network for localhost:5500 proxy publishing and management->proxy health checks.
+  # Kept non-internal to preserve existing working network/config; do not recreate healthy sandbox/proxy networks.
+  sandbox_ingress:
+    driver: bridge
+  # Management can use restricted external access when explicitly needed (e.g. R2); sandbox is not attached.
+  management_external:
+    driver: bridge

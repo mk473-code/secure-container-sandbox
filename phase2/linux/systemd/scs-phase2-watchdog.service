@@ -1,0 +1,10 @@
+[Unit]
+Description=SCS Phase 2 Watchdog
+After=docker.service scs-phase2-startup.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/scs-phase2/scs-phase2-watchdog.sh
+User=root
+Group=root

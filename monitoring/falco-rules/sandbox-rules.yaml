@@ -14,7 +14,7 @@
     - "secure-container-sandbox"
 
 - macro: sandbox_container
-  condition: (container and container.image.repository contains "secure-container-sandbox")
+  condition: (container and (container.image.repository contains "secure-container-sandbox" or container.image.tag contains "phase2-sandbox"))
 
 # --- Rule 1: Shell spawned inside the sandbox container -------------------
 # The Flask app never spawns shells legitimately.

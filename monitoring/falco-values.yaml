@@ -6,7 +6,7 @@
 #     kernel-level event collection requires elevated host access; this
 #     is isolated from (and does not weaken) the restricted sandbox
 #     namespace used by the application.
-#   - Driver: modern_ebpf (CO-RE) — no kernel modules to build, works
+#   - Driver: modern_ebpf (CO-RE) ΓÇö no kernel modules to build, works
 #     with the WSL2 5.15 kernel used by Docker Desktop on this machine.
 #   - JSON output with the rule/output fields included, so the
 #     `monitoring/detector.py` layer can parse alerts machine-readably.
@@ -46,7 +46,7 @@ customRules:
         - "secure-container-sandbox"
 
     - macro: sandbox_container
-      condition: (container and container.image.repository contains "secure-container-sandbox")
+      condition: (container and (container.image.repository contains "secure-container-sandbox" or container.image.tag contains "phase2-sandbox"))
 
     - rule: Sandbox Shell Spawned
       desc: Detect a shell being spawned inside the Secure Container Sandbox container.
@@ -119,6 +119,7 @@ falcoctl:
       refs:
         - falco-rules:5
     follow:
+      enabled: false
       refs:
         - falco-rules:5
 

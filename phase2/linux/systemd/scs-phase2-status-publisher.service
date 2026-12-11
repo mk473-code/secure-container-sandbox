@@ -1,0 +1,15 @@
+[Unit]
+Description=SCS Phase 2 Runtime Status Publisher
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/scs-phase2/scs-phase2-status-publisher.sh
+User=root
+Group=root
+Environment=SCS_STATUS_DIR=/var/lib/scs-phase2/runtime_status
+Environment=SCS_DOCKER_BIN=/usr/bin/docker
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true

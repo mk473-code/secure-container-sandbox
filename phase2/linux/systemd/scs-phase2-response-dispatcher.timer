@@ -1,0 +1,13 @@
+[Unit]
+Description=Run SCS Phase 2 guarded recovery request dispatcher (disabled by default)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=30sec
+AccuracySec=1sec
+RandomizedDelaySec=0
+Unit=scs-phase2-response-dispatcher.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Run SCS Phase 2 Tracee Docker Collector
+
+[Timer]
+OnBootSec=2min
+OnActiveSec=1s
+OnUnitActiveSec=30sec
+AccuracySec=1s
+RandomizedDelaySec=0
+Persistent=true
+Unit=scs-phase2-tracee-monitor.service
+
+[Install]
+WantedBy=timers.target

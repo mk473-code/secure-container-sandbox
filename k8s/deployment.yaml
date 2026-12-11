@@ -52,7 +52,7 @@ spec:
 
       containers:
         - name: sandbox-app
-          image: secure-container-sandbox:v5
+          image: secure-container-sandbox:phase2-sandbox-rc4
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

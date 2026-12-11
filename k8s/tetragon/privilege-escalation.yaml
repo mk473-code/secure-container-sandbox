@@ -1,0 +1,57 @@
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: sandbox-privilege-escalation
+  namespace: secure-container-sandbox
+spec:
+  kprobes:
+    - call: "__x64_sys_setuid"
+      syscall: true
+      return: false
+      args:
+        - index: 0
+          type: "int"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "Equal"
+              values:
+                - "0"
+    - call: "__x64_sys_setgid"
+      syscall: true
+      return: false
+      args:
+        - index: 0
+          type: "int"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "Equal"
+              values:
+                - "0"
+    - call: "__x64_sys_setresuid"
+      syscall: true
+      return: false
+      args:
+        - index: 0
+          type: "int"
+        - index: 1
+          type: "int"
+        - index: 2
+          type: "int"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "Equal"
+              values:
+                - "0"
+        - matchArgs:
+            - index: 1
+              operator: "Equal"
+              values:
+                - "0"
+        - matchArgs:
+            - index: 2
+              operator: "Equal"
+              values:
+                - "0"

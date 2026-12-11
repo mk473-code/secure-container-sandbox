@@ -40,9 +40,19 @@ env/
 *.key
 *.p12
 *.pfx
+*.crt
+*.cer
+*.der
 .auth-key
 secrets/
 **/secrets/
+
+# Backups / key material
+*.bak
+*.backup
+*.old
+backups/
+**/backups/
 
 # Cloudflare R2 runtime credentials, ledger and scheduler state
 monitoring/r2/r2.env
@@ -63,6 +73,7 @@ monitoring/r2/*.local
 monitoring/phase2/
 
 # Generated evidence and reports (mount at runtime where needed)
+monitoring/evidence/
 monitoring/alerts/*.jsonl
 monitoring/alerts/falco-stream.log
 monitoring/alerts/collector-heartbeat.json
@@ -94,3 +105,15 @@ Final Year Project - Phase2/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Additional Phase 2 runtime and build-context exclusions
+monitoring/runtime_status/
+monitoring/alerts/*-monitor-state.json
+security/vulnerability-report*.json
+**/.session-key
+**/.auth-key
+**/pre-rotation-*/
+**/*.env
+tmp_test_tracee/
+..venvScriptspython.exe
+/cd

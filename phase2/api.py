@@ -146,31 +146,580 @@ def _safe_call(func: Callable, *args: Any, **kwargs: Any):
 # ---------------------------------------------------------------------------
 
 
+def _vuln_report_summary(path: Path, source: str) -> dict[str, Any]:
+    # Safely parse native Trivy JSON report. Reject symlinks/invalid/malformed reports.
+    try:
+        if path.is_symlink() or (not path.is_file()):
+            return {"available": False, "status": "unavailable", "reason": "report_not_regular_file", "source": source}
+        report = json.loads(path.read_text(encoding="utf-8", errors="strict"))
+    except Exception:
+        return {"available": False, "status": "unavailable", "reason": "report_unreadable", "source": source}
+    if not isinstance(report, dict):
+        return {"available": False, "status": "unavailable", "reason": "report_malformed", "source": source}
+    results = report.get("Results")
+    if results is None:
+        results = []
+    if not isinstance(results, list):
+        return {"available": False, "status": "unavailable", "reason": "report_malformed_results", "source": source}
+    counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
+    total = 0
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        vulns = result.get("Vulnerabilities") or []
+        if vulns is None:
+            vulns = []
+        if not isinstance(vulns, list):
+            return {"available": False, "status": "unavailable", "reason": "report_malformed_vulnerabilities", "source": source}
+        for vuln in vulns:
+            if not isinstance(vuln, dict):
+                continue
+            sev = str(vuln.get("Severity") or "UNKNOWN").upper()
+            if sev not in counts:
+                sev = "UNKNOWN"
+            counts[sev] += 1
+            total += 1
+    meta = report.get("Metadata") or {}
+    if not isinstance(meta, dict):
+        meta = {}
+    artifact = report.get("ArtifactName")
+    image_id = meta.get("ImageID") or report.get("ArtifactID")
+    if artifact is not None and not isinstance(artifact, str):
+        artifact = str(artifact)
+    if image_id is not None and not isinstance(image_id, str):
+        image_id = str(image_id)
+    return {
+        "available": True,
+        "status": "ok",
+        "source": source,
+        "artifact": artifact,
+        "artifact_type": report.get("ArtifactType"),
+        "image_id": image_id,
+        "repo_tags": meta.get("RepoTags") if isinstance(meta.get("RepoTags"), list) else [],
+        "repo_digests": meta.get("RepoDigests") if isinstance(meta.get("RepoDigests"), list) else [],
+        "scanned_at": report.get("CreatedAt"),
+        "total": total,
+        "counts": counts,
+        "max_severity": next((s for s in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN") if counts.get(s)), "NONE"),
+        "findings_state": "zero_findings" if total == 0 else "findings_present",
+    }
+
+
+def _classify_vuln_evidence(selected: dict[str, Any], deployed_image: str | None, deployed_image_id: str | None) -> dict[str, Any]:
+    report_image = str((selected or {}).get("artifact") or "").strip() or None
+    report_image_id = str((selected or {}).get("image_id") or "").strip() or None
+    identity = {
+        "deployed_image": deployed_image,
+        "deployed_image_id": deployed_image_id,
+        "report_image": report_image,
+        "report_image_id": report_image_id,
+    }
+    if selected.get("available"):
+        if deployed_image_id and report_image_id:
+            if deployed_image_id == report_image_id:
+                return {**selected, **identity, "current_for_deployed_image": True, "available_for_current_image": True, "evidence_status": "current_verified"}
+            return {**selected, **identity, "current_for_deployed_image": False, "available_for_current_image": False, "status": "historical_mismatch", "evidence_status": "historical_mismatch", "reason": "scan_image_id_mismatch"}
+        return {**selected, **identity, "current_for_deployed_image": False, "available_for_current_image": False, "status": "unverified_identity", "evidence_status": "unverified_identity", "reason": "missing_verified_image_identity"}
+    return {**selected, **identity, "current_for_deployed_image": False, "available_for_current_image": False, "evidence_status": "unavailable"}
+
+
+def _vuln_scan_time(summary: dict[str, Any]) -> float:
+    # Prefer scan timestamp; fall back to source file mtime when available.
+    raw = summary.get("scanned_at")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            ts = raw.strip()
+            if ts.endswith("Z"):
+                ts = ts[:-1] + "+00:00"
+            # Python fromisoformat accepts up to 6 fractional digits; Trivy may emit nanoseconds.
+            if "." in ts:
+                head, tail = ts.split(".", 1)
+                # keep fractional digits then timezone suffix
+                tz = ""
+                for i, ch in enumerate(tail):
+                    if ch in "+-":
+                        tz = tail[i:]
+                        tail = tail[:i]
+                        break
+                if tz == "" and "+" in tail:
+                    # already handled
+                    pass
+                digits = "".join(ch for ch in tail if ch.isdigit())[:6].ljust(6, "0")
+                ts = f"{head}.{digits}{tz}"
+            dt = datetime.fromisoformat(ts)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except Exception:
+            pass
+    mt = summary.get("_source_mtime")
+    return float(mt) if isinstance(mt, (int, float)) else 0.0
+
+
+def _vuln_summary() -> dict[str, Any]:
+    # Dynamic discovery in designated persistent security reports directory only.
+    reports_dir = PROJECT_ROOT / "security" / "reports"
+    related: list[dict[str, Any]] = []
+    valid: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if reports_dir.exists() and reports_dir.is_dir() and not reports_dir.is_symlink():
+        try:
+            reports_dir_resolved = reports_dir.resolve()
+        except Exception:
+            reports_dir_resolved = reports_dir
+        for path in sorted(reports_dir.glob("vulnerability-report*.json")):
+            try:
+                resolved = path.resolve()
+                resolved_str = str(resolved)
+            except Exception:
+                resolved = path
+                resolved_str = str(path)
+            rel = str(path.relative_to(PROJECT_ROOT)).replace("\\", "/")
+            label = path.stem
+            # Enforce designated-directory boundary (defense in depth).
+            try:
+                if hasattr(os.path, "commonpath") and os.path.commonpath([str(reports_dir_resolved), str(resolved)]) != str(reports_dir_resolved):
+                    related.append({"label": label, "source": rel, "available": False, "reason": "report_outside_designated_dir"})
+                    continue
+            except Exception:
+                related.append({"label": label, "source": rel, "available": False, "reason": "report_path_invalid"})
+                continue
+            if resolved_str in seen:
+                continue
+            seen.add(resolved_str)
+            rel = str(path.relative_to(PROJECT_ROOT)).replace("\\", "/")
+            label = path.stem
+            if path.is_symlink() or (not path.is_file()):
+                related.append({"label": label, "source": rel, "available": False, "reason": "report_not_regular_file"})
+                continue
+            summary = _vuln_report_summary(path, rel)
+            summary["label"] = label
+            try:
+                summary["_source_mtime"] = path.stat().st_mtime
+            except Exception:
+                summary["_source_mtime"] = 0.0
+            related.append({
+                "label": label,
+                "source": rel,
+                "available": summary.get("available"),
+                "artifact": summary.get("artifact"),
+                "image_id": summary.get("image_id"),
+                "scanned_at": summary.get("scanned_at"),
+                "total": summary.get("total"),
+                "counts": summary.get("counts"),
+                "reason": summary.get("reason"),
+            })
+            if summary.get("available"):
+                valid.append(summary)
+    # newest-first for stable selection
+    valid.sort(key=_vuln_scan_time, reverse=True)
+    related.sort(key=lambda r: (1 if r.get("available") else 0, str(r.get("scanned_at") or ""), str(r.get("source") or "")), reverse=True)
+
+    if not valid:
+        return {"available": False, "status": "unavailable", "reason": "report_not_found", "source": "security/reports/vulnerability-report*.json", "related_reports": related}
+    selected = valid[0]
+    selected = {k: v for k, v in selected.items() if not k.startswith("_")}
+    selected["related_reports"] = [{k: v for k, v in r.items() if not k.startswith("_")} for r in related]
+    selected["report_selection"] = "newest_valid_dynamic"
+    selected["discovery_mode"] = "dynamic_vulnerability_report_glob"
+    return selected
+
+
+def _falco_alert_summary() -> dict[str, Any]:
+    path = PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl"
+    if not path.exists():
+        return {"available": False, "status": "unavailable", "reason": "alert_log_not_found",
+                "source": "monitoring/alerts/alert-log.jsonl"}
+    counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+    total = 0
+    last_ts = None
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                total += 1
+                sev = str(obj.get("severity") or obj.get("priority") or "INFO").upper()
+                if sev == "INFORMATIONAL":
+                    sev = "INFO"
+                if sev in counts:
+                    counts[sev] += 1
+                ts = obj.get("time") or obj.get("timestamp") or obj.get("detection_time")
+                if ts is not None:
+                    last_ts = ts
+    except Exception:
+        return {"available": False, "status": "unavailable", "reason": "alert_log_unreadable",
+                "source": "monitoring/alerts/alert-log.jsonl"}
+    return {
+        "available": True,
+        "status": "ok",
+        "source": "monitoring/alerts/alert-log.jsonl",
+        "total": total,
+        "counts": counts,
+        "last_alert_at": last_ts,
+        "findings_state": "zero_findings" if total == 0 else "findings_present",
+    }
+
+
+
+def _tetragon_sensor_summary() -> dict[str, Any]:
+    """Phase 2 sensor health summary (Tetragon). Additive; does not replace Falco records."""
+    state_path = PROJECT_ROOT / "monitoring" / "alerts" / "tetragon-monitor-state.json"
+    cutover_path = PROJECT_ROOT / "monitoring" / "alerts" / "tetragon-cutover.json"
+    log_path = PROJECT_ROOT / "logs" / "tetragon-monitor.log"
+    summary: dict[str, Any] = {
+        "available": False,
+        "status": "unavailable",
+        "sensor": "tetragon",
+        "source": "tetragon-monitor-state/log",
+        "state_file": str(state_path.relative_to(PROJECT_ROOT)).replace("\\", "/"),
+    }
+    if state_path.exists():
+        try:
+            st = json.loads(state_path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(st, dict):
+                summary["available"] = True
+                summary["status"] = "configured"
+                summary["last_byte_offset"] = st.get("byte_offset")
+                summary["last_inode"] = st.get("last_inode")
+                summary["last_size"] = st.get("last_size")
+        except Exception:
+            summary["reason"] = "state_unreadable"
+    if cutover_path.exists():
+        try:
+            ct = json.loads(cutover_path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(ct, dict):
+                summary["cutover_time"] = ct.get("cutover_time") or ct.get("cutover_utc")
+        except Exception:
+            pass
+    if log_path.exists():
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
+            for line in reversed(lines):
+                if "OUTCOME=" in line:
+                    summary["last_outcome_line"] = line.strip()[-300:]
+                    break
+            summary["log_present"] = True
+        except Exception:
+            summary["log_present"] = True
+    else:
+        summary["log_present"] = False
+    alert_path = PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl"
+    tet_total = 0
+    last_ts = None
+    if alert_path.exists():
+        try:
+            with alert_path.open("r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line.startswith('{'):
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        continue
+                    if isinstance(obj, dict) and obj.get("sensor") == "tetragon":
+                        tet_total += 1
+                        last_ts = obj.get("time") or obj.get("detection_time") or last_ts
+        except Exception:
+            pass
+    summary["tetragon_alert_total"] = tet_total
+    summary["last_tetragon_alert_at"] = last_ts
+    if summary.get("available"):
+        summary["status"] = "ok"
+    elif summary.get("log_present"):
+        summary["status"] = "log_only"
+        summary["available"] = True
+    return summary
+def _k8s_sandbox_summary() -> dict[str, Any]:
+    import concurrent.futures
+    try:
+        from app.api import get_sandbox_status
+    except Exception as exc:
+        return {"available": False, "status": "unavailable", "reason": "sandbox_status_import_failed",
+                "error": str(exc)}
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        fut = ex.submit(get_sandbox_status, 8)
+        status = fut.result(timeout=25)
+    except concurrent.futures.TimeoutError:
+        return {"available": False, "status": "unavailable", "reason": "kubernetes_timeout",
+                "source": "kubectl/get_sandbox_status"}
+    except Exception as exc:
+        return {"available": False, "status": "unavailable", "reason": "kubernetes_error",
+                "source": "kubectl/get_sandbox_status", "error": str(exc)}
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+    if not isinstance(status, dict):
+        return {"available": False, "status": "unavailable", "reason": "invalid_status"}
+    status = dict(status)
+    status.setdefault("source", "kubectl/get_sandbox_status")
+    status["status"] = "ok" if status.get("available") else "unavailable"
+    return status
+
+
 @phase2_bp.get("/overview")
 @require_auth
-@needs("metrics:read")
 def overview(sess: dict[str, Any]):
-    risk, error = _safe_call(enhancements.container_risk_score)
-    if error:
-        return error
-    notifications, error = _safe_call(enhancements.notification_events)
-    if error:
-        return error
-    from r2_archive.config import load_config
-    from r2_archive.status import build_status
-    r2_status, error = _safe_call(lambda: build_status(load_config()))
-    if error:
-        return error
+    risk, risk_error = _safe_call(enhancements.container_risk_score)
+    notifications, notif_error = _safe_call(enhancements.notification_events)
+    try:
+        from r2_archive.config import load_config
+        from r2_archive.status import build_status
+        r2_status, r2_error = _safe_call(lambda: build_status(load_config()))
+    except Exception as exc:
+        r2_status, r2_error = {}, (str(exc), 503)
+
+    # Trusted runtime status first (needed for immutable image identity matching below).
+    try:
+        from monitoring.docker_adapter import inspect_container as _inspect
+        docker_runtime = _inspect()
+    except Exception:
+        docker_runtime = {"available": False, "status": "unavailable", "reason": "docker_status_unavailable"}
+
+    vuln = _vuln_summary()
+    # Do not present mismatched/historical scan as current zero-vuln evidence for deployed image.
+    # Current evidence requires verified immutable image identity (image_id digest) from trusted runtime snapshot.
+    try:
+        deployed_image = str((docker_runtime or {}).get("image") or "").strip() or None
+        deployed_image_id = str((docker_runtime or {}).get("image_id") or "").strip() or None
+
+        # Prefer a report whose immutable image_id matches the deployed sandbox image.
+        # When multiple reports match same image ID, prefer newest valid scan.
+        selected = vuln
+        if deployed_image_id:
+            matches = []
+            for rel in (vuln.get("related_reports") or []):
+                if not isinstance(rel, dict) or not rel.get("available"):
+                    continue
+                rel_source = str(rel.get("source") or "")
+                rel_path = PROJECT_ROOT / rel_source if rel_source else None
+                rel_summary = None
+                if rel_path and rel_path.exists():
+                    rel_summary = _vuln_report_summary(rel_path, rel_source)
+                    if isinstance(rel_summary, dict):
+                        rel_summary["label"] = rel.get("label")
+                        rel_summary["_source_mtime"] = rel.get("_source_mtime")
+                if rel_summary and rel_summary.get("available") and str(rel_summary.get("image_id") or "").strip() == deployed_image_id:
+                    matches.append(rel_summary)
+            if matches:
+                matches.sort(key=_vuln_scan_time, reverse=True)
+                selected = matches[0]
+                selected["related_reports"] = vuln.get("related_reports")
+                selected["report_selection"] = "matched_deployed_image_id_newest"
+
+        vuln = _classify_vuln_evidence(selected, deployed_image, deployed_image_id)
+    except Exception:
+        pass
+    falco = _falco_alert_summary()
+    tetragon = _tetragon_sensor_summary()
+    k8s = _k8s_sandbox_summary()
+    risk_data = risk if isinstance(risk, dict) and not risk_error else {}
+    notif_data = notifications if isinstance(notifications, dict) and not notif_error else {}
+    r2_data = r2_status if isinstance(r2_status, dict) and not r2_error else {}
+
+    container = {
+        "available": bool(k8s.get("available")),
+        "status": k8s.get("status", "unavailable"),
+        "source": k8s.get("source", "kubectl/get_sandbox_status"),
+        "deployment": k8s.get("deployment"),
+        "namespace": k8s.get("namespace"),
+        "deployment_available": k8s.get("deployment_available"),
+        "replicas": k8s.get("replicas"),
+        "pods": k8s.get("pods"),
+        "reason": k8s.get("reason"),
+    }
+
+    missing_sources = list(risk_data.get("missing_sources", [])) if isinstance(risk_data.get("missing_sources"), list) else []
+    for src in (vuln, falco, k8s):
+        if not src.get("available"):
+            missing_sources.append({"source": src.get("source", "unknown"), "reason": src.get("reason") or src.get("status") or "unavailable"})
+
+    severity_counts = vuln.get("counts") if vuln.get("available") else {}
+
+    # Compatibility aliases for Phase 2 website (real data only; no fabrication)
+    runtime = {
+        "available": bool(docker_runtime.get("available")),
+        "status": docker_runtime.get("status") or ("running" if docker_runtime.get("running") else "unavailable"),
+        "reason": docker_runtime.get("reason"),
+        "checked_at": _utc_now(),
+        "source": docker_runtime.get("source") or "docker/inspect",
+        "container": docker_runtime.get("name"),
+        "id": docker_runtime.get("id_short") or docker_runtime.get("id"),
+        "image": docker_runtime.get("image"),
+        "image_id": docker_runtime.get("image_id"),
+        "security": {
+            "run_as_non_root": (str(docker_runtime.get("user") or "") not in ("", "0", "root", "0:0")) if docker_runtime.get("available") else None,
+            "read_only_rootfs": docker_runtime.get("readonly_rootfs"),
+            "cap_drop": docker_runtime.get("cap_drop"),
+            "no_new_privileges": any("no-new-privileges" in str(x).lower() for x in (docker_runtime.get("security_opt") or [])) if docker_runtime.get("available") else None,
+        },
+    } if isinstance(docker_runtime, dict) else {"available": False, "status": "unavailable", "reason": "docker_status_unavailable"}
+    # Tracee: distinguish live sensor health from historical alert evidence (no fabrication).
+    tracee = {"available": False, "live": False, "live_status": "unknown", "evidence_present": False, "status": "unknown", "source": "host_status_snapshot+alert_log"}
+    try:
+        # Live sensor health from host-side runtime snapshot (trusted host script, no docker socket in mgmt).
+        snap = None
+        for sp in [os.environ.get('SCS_DOCKER_STATUS_FILE','').strip(), '/app/monitoring/runtime_status/runtime-status.json', '/app/monitoring/phase2/runtime-status.json', str(PROJECT_ROOT / 'monitoring' / 'runtime_status' / 'runtime-status.json'), str(PROJECT_ROOT / 'monitoring' / 'phase2' / 'runtime-status.json')]:
+            if not sp: continue
+            pth = Path(sp)
+            if pth.exists():
+                try:
+                    snap = json.loads(pth.read_text(encoding='utf-8', errors='replace'))
+                    break
+                except Exception:
+                    snap = None
+        if isinstance(snap, dict):
+            for item in (snap.get('containers') or []):
+                if isinstance(item, dict) and str(item.get('name') or '') == 'scs-phase2-tracee':
+                    running = bool(item.get('running'))
+                    health = item.get('health') or item.get('status')
+                    tracee['live_status'] = health or ('running' if running else 'not_running')
+                    tracee['live'] = running and str(health).lower() in ('healthy','running','ok','true')
+                    tracee['live_checked_at'] = snap.get('generated_at')
+                    break
+        # Historical alert evidence (separate current Docker evidence from historical Kubernetes evidence)
+        tp = PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl"
+        last = None
+        has_tracee = False
+        docker_mode = (os.environ.get('SCS_SANDBOX_RUNTIME','').lower() == 'docker') or (os.environ.get('RESPONSE_TARGET_ENGINE','').lower() == 'docker')
+        if tp.exists():
+            with open(tp, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line=line.strip()
+                    if not line.startswith('{'): continue
+                    try: obj=json.loads(line)
+                    except Exception: continue
+                    if not isinstance(obj, dict): continue
+                    is_tracee = (obj.get('engine')=='tracee' or obj.get('source')=='tracee' or 'tracee' in str(obj.get('rule','')).lower())
+                    if not is_tracee:
+                        continue
+                    if docker_mode:
+                        # In Docker mode, count only docker-sourced/current-container evidence, not historical K8s pod evidence.
+                        is_k8s = bool(obj.get('namespace')) or bool(obj.get('pod')) or str(obj.get('runtime','')).lower() == 'kubernetes'
+                        is_docker = str(obj.get('runtime','')).lower() == 'docker' or bool(obj.get('container_id')) or bool(obj.get('container_name'))
+                        if is_k8s and not is_docker:
+                            continue
+                    has_tracee = True
+                    last = obj.get('time') or obj.get('timestamp') or last
+        tracee['evidence_present'] = has_tracee
+        tracee['last_event_at'] = last
+        # "available" means live sensor healthy; keep evidence separate
+        tracee['available'] = bool(tracee['live'])
+        tracee['status'] = 'live' if tracee['live'] else ('evidence_only' if has_tracee else 'unavailable')
+        tracee['source'] = 'host_status_snapshot+alert_log'
+    except Exception:
+        pass
+    r2 = {
+        "available": bool((r2_data.get("connection") or {}).get("ok") or (r2_data.get("status") or {}).get("configured")),
+        "configured": bool((r2_data.get("status") or {}).get("configured") or r2_data.get("scheduler") or r2_data.get("connection")),
+        "status": r2_data.get("status") or {},
+        "connection": r2_data.get("connection") or {},
+    }
+    # Real alert count from local alert log (no fabrication)
+    alert_count = 0
+    recent_alerts = []
+    try:
+        ap = PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl"
+        if ap.exists():
+            with open(ap, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line=line.strip()
+                    if not line.startswith('{'):
+                        continue
+                    try:
+                        obj=json.loads(line)
+                    except Exception:
+                        continue
+                    if isinstance(obj, dict):
+                        alert_count += 1
+                        recent_alerts.append(obj)
+            # Workload-level authorization for record data: non-admin sees only records tied to assigned workloads.
+            if sess["user"].get("role") != "admin":
+                allowed = set(str(x) for x in (sess["user"].get("allowed_workloads") or []))
+                scoped = []
+                for a in recent_alerts:
+                    vals = {str(a.get(k, "")).strip() for k in ("workload","deployment","container","container_name","namespace","resource","pod")}
+                    vals.discard("")
+                    if allowed and (vals & allowed):
+                        scoped.append(a)
+                    # missing workload identity or no assignment => denied for regular user
+                recent_alerts = scoped
+                alert_count = len(recent_alerts)
+            recent_alerts = list(reversed(recent_alerts[-20:]))
+    except Exception:
+        pass
+    # Brevo/email status from actual backend delivery config (no secrets).
+    email = {"configured": False, "channel": "unknown", "source": "delivery_status"}
+    try:
+        from .delivery import delivery_status
+        ds = delivery_status()
+        if isinstance(ds, dict):
+            email = {"configured": bool(ds.get("configured")), "channel": ds.get("channel"), "missing": ds.get("missing", []), "source": "delivery_status"}
+    except Exception:
+        pass
     return _json({
-        "risk_score": risk.get("score"),
-        "risk_level": risk.get("risk_level"),
-        "missing_sources": risk.get("missing_sources", []),
-        "notification_count": notifications.get("count", 0),
-        "scheduler": r2_status.get("scheduler", {}),
-        "r2_connection": r2_status.get("connection", {}),
-        "r2_metrics": r2_status.get("metrics", {}),
+        "generated_at": time.time(),
+        "risk_score": risk_data.get("score"),
+        "risk_level": risk_data.get("risk_level"),
+        "missing_sources": missing_sources,
+        "notification_count": notif_data.get("count", 0),
+        "alert_count": alert_count,
+        "alerts": recent_alerts,
+        "scheduler": r2_data.get("scheduler", {}),
+        "r2_connection": r2_data.get("connection", {}),
+        "r2_metrics": r2_data.get("metrics", {}),
+        "r2": r2,
+        "email": email,
         "api_uptime_seconds": round(time.time() - _STARTED_AT, 1),
+        "backend": {
+            "status": "healthy",
+            "service": "scs-phase2-management",
+            "api_uptime_seconds": round(time.time() - _STARTED_AT, 1),
+            "generated_at": _utc_now(),
+        },
+        "containers": container,
+        "runtime": runtime,
+        "vulnerabilities": vuln,
+        "kubernetes": k8s,
+        "falco": falco,
+        "tracee": tracee,
+        "tetragon": tetragon,
+        "severity_counts": severity_counts,
+        "severity_counts_source": vuln.get("source") if vuln.get("available") else None,
+        "data_freshness": {
+            "vulnerabilities_scanned_at": vuln.get("scanned_at"),
+            "falco_last_alert_at": falco.get("last_alert_at"),
+            "tetragon_last_alert_at": tetragon.get("last_tetragon_alert_at"),
+            "overview_generated_at": time.time(),
+        },
+        "source_status": {
+            "risk": "ok" if not risk_error else "unavailable",
+            "notifications": "ok" if not notif_error else "unavailable",
+            "r2": "ok" if not r2_error else "unavailable",
+            "vulnerabilities": vuln.get("status"),
+            "falco": falco.get("status"),
+            "tetragon": tetragon.get("status"),
+            "kubernetes": k8s.get("status"),
+        },
     })
+
+
+def _scope_workload_items(sess: dict[str, Any], items: list[dict[str, Any]], key: str = "workload") -> list[dict[str, Any]]:
+    user = sess["user"]
+    if user.get("role") == "admin":
+        return items
+    allowed = set(str(item) for item in (user.get("allowed_workloads") or []))
+    if not allowed:
+        return []
+    return [item for item in items if str(item.get(key) or "") in allowed]
 
 
 @phase2_bp.get("/risk")
@@ -178,7 +727,12 @@ def overview(sess: dict[str, Any]):
 @needs("metrics:read")
 def risk(sess: dict[str, Any]):
     data, error = _safe_call(enhancements.container_risk_score)
-    return error or _json(data)
+    if error:
+        return error
+    if isinstance(data, dict) and isinstance(data.get("breakdown"), list):
+        data = dict(data)
+        data["breakdown"] = _scope_workload_items(sess, data["breakdown"], "workload")
+    return _json(data)
 
 
 @phase2_bp.get("/correlation")
@@ -186,7 +740,13 @@ def risk(sess: dict[str, Any]):
 @needs("alerts:read")
 def correlation(sess: dict[str, Any]):
     data, error = _safe_call(enhancements.correlate_events)
-    return error or _json(data)
+    if error:
+        return error
+    if isinstance(data, dict) and isinstance(data.get("groups"), list):
+        data = dict(data)
+        data["groups"] = _scope_workload_items(sess, data["groups"], "workload")
+        data["count"] = len(data["groups"])
+    return _json(data)
 
 
 @phase2_bp.get("/mitre")
@@ -212,9 +772,21 @@ def supply_chain(sess: dict[str, Any]):
             continue
         try:
             obj = json.loads(path.read_text(encoding="utf-8"))
-            summary = {k: obj[k] for k in list(obj)[:8] if k != "components"}
+            summary = {k: obj[k] for k in obj if k != "components"}
+            # Redact sensitive findings from secret-scan to avoid exposure
+            if name == "secret-scan.json":
+                findings = summary.pop("findings", None)
+                summary["findings_count"] = len(findings) if isinstance(findings, list) else 0
+                summary["findings_note"] = "Findings redacted in dashboard; run secret scan tool locally for details."
+            # Limit size of other large fields
+            safe_summary = {}
+            for k, v in list(summary.items())[:12]:
+                if isinstance(v, (list, dict)) and k != "findings":
+                    safe_summary[k] = v if k in ("total_findings", "critical_findings", "high_findings", "files_scanned", "passed", "findings_count") or not isinstance(v, list) else f"[{len(v)} items]"
+                else:
+                    safe_summary[k] = v
             reports.append({"name": name, "state": "available",
-                            "summary": summary})
+                            "summary": safe_summary})
         except (OSError, json.JSONDecodeError):
             reports.append({"name": name, "state": "unavailable"})
     return _json({"reports": reports, "available_count": sum(
@@ -275,6 +847,7 @@ def response(sess: dict[str, Any]):
     if request.method == "GET":
         incidents = _read_jsonl(
             PROJECT_ROOT / "monitoring" / "incidents" / "incident-log.jsonl")
+        incidents = _scoped_records(sess, incidents)
         return _json({"incidents": incidents,
                       "history": [item.get("response_action") for item in incidents],
                       "actions": ["plan", "dry-run"]})
@@ -332,6 +905,30 @@ def ai(sess: dict[str, Any]):
                   "interpretation": True, "executed_commands": []})
 
 
+def _scope_any_records(sess: dict[str, Any], data: Any) -> Any:
+    # Enforce workload-level filtering for record lists. Records missing workload identity are denied for regular users.
+    if sess.get('user', {}).get('role') == 'admin':
+        return data
+    if isinstance(data, list):
+        return _scoped_records(sess, data)
+    if isinstance(data, dict):
+        out = dict(data)
+        for key in ('items','records','evidence','incidents','alerts','timeline','events','inventory'):
+            if isinstance(out.get(key), list):
+                out[key] = _scoped_records(sess, out[key])
+                if key == 'count':
+                    pass
+        # common nested inventory shape
+        inv = out.get('inventory')
+        if isinstance(inv, dict):
+            out['inventory'] = _scope_any_records(sess, inv)
+        for count_key, list_key in (('count','items'),('event_count','timeline'),('total','records')):
+            if list_key in out and isinstance(out.get(list_key), list) and count_key in out:
+                out[count_key] = len(out[list_key])
+        return out
+    return data
+
+
 @phase2_bp.route("/evidence", methods=["GET", "POST"])
 @require_auth
 @needs("metrics:read")
@@ -341,7 +938,9 @@ def evidence(sess: dict[str, Any]):
     if request.method == "GET":
         data, error = _safe_call(
             lambda: list_local(load_config(), limit=200))
-        return error or _json(data)
+        if error:
+            return error
+        return _json(_scope_any_records(sess, data))
     if sess["user"]["role"] != "admin":
         return _fail("forbidden", "Administrator role required", 403)
     action = str(_body().get("action", "")).strip()
@@ -449,7 +1048,22 @@ def audit(sess: dict[str, Any]):
     from audit.tamper_evident import get_audit_summary, verify_audit_chain
     if request.method == "GET":
         summary, error = _safe_call(get_audit_summary)
-        return error or _json(summary)
+        if error:
+            return error
+        # Global audit summaries may include cross-workload records; deny non-admin access to unscoped record lists.
+        if sess.get('user', {}).get('role') != 'admin':
+            if isinstance(summary, dict):
+                summary = _scope_any_records(sess, summary)
+                # If no workload-scoped records are present, return only minimal scoped-safe metadata.
+                if not any(isinstance(summary.get(k), list) and summary.get(k) for k in ('items','records','events','alerts','incidents','timeline')):
+                    summary = {
+                        'available': bool(summary.get('available', True)),
+                        'scoped': True,
+                        'message': 'Audit record details are restricted to assigned workloads; no authorized workload-scoped audit records available.',
+                    }
+            else:
+                summary = {'scoped': True, 'message': 'Audit details restricted.'}
+        return _json(summary)
     if sess["user"]["role"] != "admin":
         return _fail("forbidden", "Administrator role required", 403)
     action = str(_body().get("action", "")).strip()
@@ -460,17 +1074,39 @@ def audit(sess: dict[str, Any]):
     return error or _json(result)
 
 
+@phase2_bp.get("/reports/history")
+@require_auth
+def reports_history(sess: dict[str, Any]):
+    # Report artifacts are not workload-scoped records; deny regular-user access to prevent cross-tenant leakage.
+    if sess["user"].get("role") != "admin":
+        _audit(sess, "reports_history_denied", "failure", {"reason": "workload_scope_required"})
+        return _fail("forbidden", "Report history is available to administrators only.", 403)
+    items = []
+    if REPORT_DIR.exists():
+        for path in sorted(REPORT_DIR.glob("*"), reverse=True):
+            if path.is_file():
+                st = path.stat()
+                items.append({"name": path.name, "size": st.st_size, "modified_at": st.st_mtime})
+    return _json({"items": items[:100], "count": len(items)})
+
+
 @phase2_bp.route("/reports", methods=["GET", "POST"])
 @require_auth
-@needs("metrics:read")
 def reports(sess: dict[str, Any]):
     if request.method == "GET":
+        if sess["user"].get("role") != "admin":
+            _audit(sess, "reports_list_denied", "failure", {"reason": "workload_scope_required"})
+            return _fail("forbidden", "Reports are available to administrators only.", 403)
         items = []
         if REPORT_DIR.exists():
-            items = [{"name": path.name, "size": path.stat().st_size}
-                     for path in sorted(REPORT_DIR.glob("*"))
-                     if path.is_file()]
-        return _json({"reports": items, "count": len(items)})
+            items = []
+            for path in sorted(REPORT_DIR.glob("*"), reverse=True):
+                if path.is_file():
+                    st = path.stat()
+                    items.append({"name": path.name, "size": st.st_size, "modified_at": st.st_mtime})
+        return _json({"items": items, "reports": items, "count": len(items)})
+    if sess["user"]["role"] != "admin":
+        return _fail("forbidden", "Administrator role required", 403)
     if sess["user"]["role"] != "admin":
         return _fail("forbidden", "Administrator role required", 403)
     action = str(_body().get("action", "")).strip()
@@ -529,6 +1165,68 @@ def notifications(sess: dict[str, Any]):
     return _json(result)
 
 
+@phase2_bp.get("/containers")
+@require_auth
+def containers_view(sess: dict[str, Any]):
+    data = {"containers": [], "generated_at": _utc_now()}
+    try:
+        sandbox = {}
+        try:
+            from monitoring.docker_adapter import inspect_container
+            sandbox = inspect_container()
+        except Exception:
+            sandbox = {"available": False, "reason": "docker_inspect_unavailable"}
+        container_name = (sandbox.get("name") or "scs-phase2-sandbox") if isinstance(sandbox, dict) else "scs-phase2-sandbox"
+        # Non-admin users see only explicitly assigned workloads.
+        if sess["user"]["role"] != "admin":
+            allowed = set(str(x) for x in (sess["user"].get("allowed_workloads") or []))
+            if container_name not in allowed and "sandbox" not in allowed and "scs-phase2-sandbox" not in allowed:
+                _audit(sess, "containers_view", detail={"scoped": True, "count": 0})
+                return _json({"containers": [], "generated_at": _utc_now(), "note": "No authorized containers assigned."})
+        if isinstance(sandbox, dict) and sandbox:
+            data["containers"] = [{
+                "name": container_name,
+                "image": sandbox.get("image"),
+                "image_id": sandbox.get("image_id"),
+                "status": sandbox.get("status") or ("running" if sandbox.get("running") else "unknown"),
+                "health": sandbox.get("health") or "unknown",
+                "runtime": "docker",
+                "checked_at": _utc_now(),
+                "security": {
+                    "run_as_non_root": str(sandbox.get("user") or "") not in ("", "0", "root", "0:0"),
+                    "read_only_rootfs": sandbox.get("readonly_rootfs"),
+                    "cap_drop": sandbox.get("cap_drop"),
+                    "no_new_privileges": any("no-new-privileges" in str(x).lower() for x in (sandbox.get("security_opt") or [])),
+                }
+            }]
+    except Exception as exc:
+        return _fail("internal_error", "Container status unavailable: " + type(exc).__name__, 500)
+    _audit(sess, "containers_view")
+    return _json(data)
+
+
+@phase2_bp.get("/alerts")
+@require_auth
+def alerts_view(sess: dict[str, Any]):
+    limit = min(int(request.args.get("limit", "200") or 200), 1000)
+    items = _read_jsonl(PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl", limit=limit)
+    # newest first for UI
+    items = list(reversed(items))
+    if sess["user"]["role"] != "admin":
+        allowed = set(str(x) for x in (sess["user"].get("allowed_workloads") or []))
+        if not allowed:
+            items = []
+        else:
+            scoped = []
+            for a in items:
+                vals = {str(a.get(k, "")) for k in ("workload","deployment","container","container_name","namespace","resource","pod")}
+                if vals & allowed:
+                    scoped.append(a)
+            items = scoped
+    _audit(sess, "alerts_view", detail={"count": len(items)})
+    return _json({"items": items, "count": len(items), "generated_at": _utc_now()})
+
+
 @phase2_bp.get("/health")
 @require_auth
 @needs("metrics:read")
@@ -536,6 +1234,7 @@ def health(sess: dict[str, Any]):
     from r2_archive.config import load_config
     from r2_archive.scheduler import status as scheduler_status
     return _json({
+        "status": "healthy",
         "api": "healthy",
         "uptime_seconds": round(time.time() - _STARTED_AT, 1),
         "scheduler": scheduler_status(load_config()),
@@ -577,3 +1276,29 @@ def settings(sess: dict[str, Any]):
                      "Profile could not be updated", 400)
     _audit(sess, "profile_updated")
     return _json({"user": updated}, message="Profile updated")
+
+
+@phase2_bp.get("/recovery-status")
+@require_auth
+@needs("incidents:read")
+def phase2_recovery_status(sess: dict[str, Any]):
+    """Read-only authoritative recovery status (Phase 2 session auth + RBAC)."""
+    try:
+        from monitoring.recovery_status import list_recovery_status
+        data = list_recovery_status(limit=20)
+    except Exception:
+        data = {"ok": True, "available": False, "items": [], "note": "recovery_status_unavailable"}
+    items = data.get("items") if isinstance(data.get("items"), list) else []
+    user = sess["user"]
+    if user.get("role") != "admin":
+        allowed = set(str(x).strip() for x in (user.get("allowed_workloads") or []) if str(x).strip())
+        if not allowed:
+            items = []
+        else:
+            def allowed_record(rec: dict[str, Any]) -> bool:
+                hay = " ".join(str(rec.get(k) or "") for k in ("old_container_id", "new_container_id", "container_name", "workload", "service")).lower()
+                return any(str(a).lower() in hay for a in allowed)
+            items = [r for r in items if isinstance(r, dict) and allowed_record(r)]
+        data = {**data, "items": items, "count": len(items), "scoped": True}
+    _audit(sess, "recovery_status_view", "success", {"count": len(items)})
+    return _json(data=data, message="Recovery status (read-only)")

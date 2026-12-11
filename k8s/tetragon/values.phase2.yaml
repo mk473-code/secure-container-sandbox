@@ -1,0 +1,26 @@
+﻿# Phase 2 verified Tetragon Helm values (baseline template).
+# Chart: cilium/tetragon 1.8.0 (namespace: tetragon)
+# Do not reinstall/upgrade without approval.
+
+tetragon:
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  export:
+    stdout:
+      enabled: true
+      # JSON export is consumed by scripts/tetragon-monitor.ps1 from /var/log/tetragon/tetragon.log
+  enableK8sAPI: true
+
+tetragonOperator:
+  resources:
+    limits:
+      cpu: 200m
+      memory: 256Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi

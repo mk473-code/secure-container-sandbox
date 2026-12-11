@@ -682,3 +682,46 @@ GitHub release operations                       -> NOT PERFORMED (explicit appro
 
 ### Final readiness verdict
 **CONDITIONALLY READY FOR DEMO/PRESENTATION WITH OPERATOR AWARENESS; NOT FULLY UNATTENDED.** Email recovery (Brevo HTTPS) verified real including single-use token and session invalidation. R2 sync/scheduler verified. Websites and startup/watchdog/security-monitor tasks are in place. Falco recovered to 2/2 with official-image plugin fix. Remaining risk: 8GB host RAM pressure causes intermittent K8s API TLS timeouts, which can block automated response actions. No credentials exposed, no evidence deleted, no security controls weakened, no simulated delivery.
+
+## 24. Final closure corrections - RC7 (2026-12-02 16:20+05:30)
+
+### Watchdog recovery (Task 1)
+- **Observed failure:** `SecureContainerSandbox_Watchdog` LastTaskResult `2147946720` (0x800710E0) on runs with no new log entries; prior 16:03 run logged docker unavailable and recovered backend at 16:04:59. Manual direct script run also recovered backend. Root cause hardened: early `Get-Command python -ErrorAction Stop` outside try and backend recovery ordered after docker/R2/kubectl checks could allow early termination or delayed recovery.
+- **Fix:** `scripts/service-watchdog.ps1` - robust Python discovery (no fatal early Get-Command), backend health/recovery moved first, Docker/K8s/R2/Falco checks wrapped in best-effort try/catch with bounded timeouts, lock/log rotation/duplicate-start prevention preserved. Backend recovery no longer depends on Docker/K8s availability.
+- **Controlled test (observed):** stopped listener PID 40024, `/health` returned DOWN; ran watchdog script as task action; log recorded `2026-12-02T16:14:20 backend recovered`; `/health=200`, `/phase2=200`, `/dashboard=200`. Docker unavailable logged but did not block recovery.
+
+### Build context protection (Task 2)
+- Added explicit `monitoring/evidence/` to `.dockerignore`. Verified exclusions present: `.env*` (example kept), `.auth-key`, `monitoring/r2/r2.env`, r2 ledger/scheduler/tmp, `monitoring/phase2/` (auth DB/keys/state), `security/reports/`, generated monitoring artifacts, `.git/`, nested `Final Year Project - Phase2/`. No local evidence or remote R2 objects deleted.
+
+### RC7 management image (Task 3)
+- **Built:** `secure-container-sandbox:phase2-management-rc7`
+- **Digest:** `sha256:b48fab3af8b283f3091e11c9bee732bea63adcd7fb62063a251ca3bd85bfb97f` (image ID same)
+- **Trivy gate:** PASS - 0 CRITICAL, 0 HIGH, 0 total findings (threshold CRITICAL,HIGH). Trivy 0.76.2. Scan completed 2026-12-02T16:19:54+05:30 (local). Report copied to `security/vulnerability-report-management-rc7.json`; gate also wrote `security/reports/vulnerability-report.json` (legacy path overwritten by gate output - disclosed).
+- **Content verification:** contains RBAC workload-scoping (`_scope_workload_items`) in `phase2/api.py`, extended FIM patterns including `website-phase2/script.js` in `phase2/enhancements.py`, and rc7 report-selection candidate. Excludes `.env`, `monitoring/r2/r2.env`, `monitoring/phase2/auth.sqlite3`, `monitoring/phase2/.auth-key`, `monitoring/evidence/`.
+- **Report selection updated:** `phase2/api.py` and `phase2/enhancements.py` prefer `security/vulnerability-report-management-rc7.json` after sandbox rc4; historical rc4/rc5/legacy preserved.
+- **Preserved images:** rc4/rc5/rc6 and rollback `secure-container-sandbox:v5` not removed.
+
+### Readiness
+- Conditionally ready for controlled release review. Remaining limitations: cosign/image signing unavailable; AI provider/degraded fallback not fully E2E exercised; RBAC not full endpoint matrix; K8s intermittent timeouts on constrained host; watchdog task-scheduler 0x800710E0 observed on manual trigger but direct script recovery verified and hardened. No credentials/config/R2/Brevo/K8s security changes. No commit/push/tag/publish.
+
+## 25. Final closure cycle (2026-12-02 18:45+05:30) - RC8
+
+### Current baseline
+- Branch `release/v2.0.0-phase2-rc`, RC8 `sha256:ce103e6552c48ba3ad3c3c429ce5a4deb9acaf91a7a1af0b1a80bf1c422d471b`, Trivy PASS 0C/0H/0 total (0.76.2, 2026-12-02T17:17:22+05:30). RC4/RC5/RC6/RC7/v5 preserved.
+- Backend `/health` 200 at check; Docker/K8s API experienced TLS handshake timeout during this check (host memory pressure). Prior verified: node Ready, sandbox 1/1 Running, falco 2/2 Running.
+
+### Scheduled-task optimization (owner-authorized diagnostics)
+- Task Scheduler Operational log enabled by admin. Events 100/107/129/200 confirm PowerShell launches; event 322 confirms duplicate-rejection for overlapping instances. No Defender/application crash events matched.
+- 0xC000013A cause remains **unconfirmed** (intermittent; direct script runs pass). 0x800710E0 observed alongside overlap/long-running instances.
+- Backups: `logs/task-backups/2026-12-02-pre-opt/*.xml`.
+- Applied low-resource staggered profile: Watchdog PT5M, Security Monitor PT5M, R2 PT10M, all PT30M, IgnoreNew preserved, staggered starts. Startup unchanged.
+- Observed post-change: Watchdog 18:41:15 ran 11s, exit 3221225786 (0xC000013A). Security Monitor instance 18:39:15 still running at 18:45 check (low CPU/3MB WS), causing 322/0x800710E0 at 18:43:15. R2 next 18:45:15. **Three consecutive successful automatic executions per periodic task NOT verified.**
+
+### R2 reconciliation
+- Ledger/status: 29 objects, 28 verified, 1 pending, 0 failed, 28 uploaded. Pending is git-tracked `docs/reports/final_phase2_release_validation.md` excluded by policy. No evidence deleted; no manual sync triggered while active.
+
+### Limitations
+- Intermittent Docker/K8s TLS timeout under 8GB host memory pressure. No disruptive restart performed.
+- Task Scheduler 0xC000013A unconfirmed; Security Monitor long-running instance observed; unattended reliability not claimed.
+- Full browser E2E, AI degraded fallback, full RBAC matrix, and image signing/cosign remain limited/unverified.
+- No commit/push/tag/merge/publish.

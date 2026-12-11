@@ -31,15 +31,11 @@ Python • Flask • Docker • Trivy • Syft • Grype • Gitleaks • Cosign
 
 ## Project Status
 
-- **Current phase:** **Phase 2 feature-complete; operational closure in progress**.
-- **Release candidates:** `secure-container-sandbox:phase2-sandbox-rc4` and
-  `secure-container-sandbox:phase2-management-rc5` (both Trivy CRITICAL/HIGH gate PASS, 0 findings).
-- **Not yet fully unattended/presentation-ready:** SMTP recovery is not configured, Docker
-  Desktop was unresponsive during this closure pass so Docker/K8s/Falco auto-restore and
-  controlled Windows-restart acceptance were not fully verified, and GitHub release
-  operations await consolidated owner approval.
-- See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md), [`docs/reports/final_phase2_release_validation.md`](./docs/reports/final_phase2_release_validation.md),
-  and [`docs/PHASE2_DEPLOYMENT_INSTRUCTIONS.md`](./docs/PHASE2_DEPLOYMENT_INSTRUCTIONS.md).
+- **Current phase:** **Stage 12 — Final Release (v2.0.0) prepared.**
+- **Accepted deployment:** native Docker/WSL Phase 2 stack (`scs-phase2-sandbox` RC4, `scs-phase2-sandbox-proxy`, `scs-phase2-management` RC15 `secure-container-sandbox:phase2-management-rc15-task10f`, Tracee sensor) with RBAC-authenticated dashboard/API, guarded automated recovery, R2 sync, and Windows-login automatic startup.
+- **Verified acceptance (reused evidence):** Stage 11 startup acceptance PASS (boot `2026-12-10 18:56:25 UTC`); Stage 10/Task 10-G final automated recovery PASS (48.99s, 13/13 steps, tx `recovery-811da846a4588405cdea11b907f394ba-ca8e0e20809acb9d98e5bc2ed069077b5bef1e71b91114f61357de7a64c7bf12`, state `recovered`).
+- **Safety posture:** destructive response authorization remains disabled (`SCS_ALLOW_DESTRUCTIVE_RESPONSE=false`); no commit/push/tag/publish performed.
+- See [`PROJECT_PLAN.md`](./PROJECT_PLAN.md), [`docs/reports/v2.0.0-release-notes.md`](./docs/reports/v2.0.0-release-notes.md), and [`docs/PHASE2_DEPLOYMENT_INSTRUCTIONS.md`](./docs/PHASE2_DEPLOYMENT_INSTRUCTIONS.md).
 
 ## Stable Local URLs and Desktop Shortcuts
 
@@ -55,38 +51,34 @@ Desktop shortcuts created for the current user:
 - `Secure Container Sandbox - Dashboard.url` -> `http://127.0.0.1:5001/dashboard`
 - `Secure Container Sandbox - SOC.url` -> `http://127.0.0.1:5001/phase2`
 
-## Automatic Startup and Recovery (Windows)
+## Automatic Startup and Recovery (Windows / WSL / Docker)
 
-Persistent Task Scheduler tasks (current user, no credentials in arguments):
-- `SecureContainerSandbox_Startup` — At logon: runs `scripts/startup-orchestrator.ps1`.
-- `SecureContainerSandbox_Watchdog` — Every 2 minutes: runs `scripts/service-watchdog.ps1` (bounded recovery, duplicate prevention).
-- `SecureContainerSandbox_R2Sync` — Every minute: runs `scripts/r2-task-tick.ps1` (R2 evidence sync; verified healthy post-revocation).
+**Authoritative startup mechanism (accepted):** systemd `scs-phase2-startup.service` (enabled) inside WSL (`Ubuntu-24.04`, systemd enabled). A Windows Startup-folder launcher (`C:\ProgramData\scs-phase2\Start-SCSPhase2.ps1` / user Startup cmd) keeps WSL alive (persistent anchor) but does not start the stack.
 
-Startup sequence (bounded, dependency-aware): Docker Desktop launch/wait -> Kubernetes API wait -> sandbox/Falco status check -> local management backend on `127.0.0.1:5001` -> R2 scheduler ensure. Services use bounded timeouts to avoid hanging on unresponsive Docker/kubectl.
+**Startup sequence (bounded, dependency-aware):** load protected env (`/etc/scs-phase2/startup.env`) -> create runtime dirs -> lock -> docker compose `--no-start` -> **apply nft firewall before sandbox** -> start sandbox -> proxy -> management (health-gated) -> ensure Tracee scoped to current sandbox ID -> publish status snapshot -> enable/start monitoring/status timers; R2 timer enabled when config exists; response producer/dispatcher remain disabled.
 
 ### Emergency stop / restart commands
 
-```powershell
-# Stop background services (does not delete evidence/data)
-Stop-ScheduledTask -TaskName 'SecureContainerSandbox_Watchdog'
-Stop-ScheduledTask -TaskName 'SecureContainerSandbox_Startup'
-powershell -ExecutionPolicy Bypass -File scripts\r2-sync.ps1 stop
+```bash
+# WSL (root) - stop/start authoritative service
+sudo systemctl stop scs-phase2-startup.service
+sudo systemctl start scs-phase2-startup.service
+sudo systemctl status scs-phase2-startup.service --no-pager
 
-# Start/recover
-Start-ScheduledTask -TaskName 'SecureContainerSandbox_Startup'
-Start-ScheduledTask -TaskName 'SecureContainerSandbox_Watchdog'
-powershell -ExecutionPolicy Bypass -File scripts\r2-sync.ps1 task-start
+# Manual start (same script used by systemd)
+/usr/local/lib/scs-phase2/scs-phase2-start.sh
 
-# Backend only (foreground debug)
-$env:PYTHONPATH='C:\Final Year Project'; python scripts\serve_backend.py
+# Stop stack (does not delete evidence/data)
+/usr/local/lib/scs-phase2/scs-phase2-stop.sh
 ```
 
 ### Limitations (honest)
 
-- **SMTP not configured**: password recovery is fail-closed until owner provides SMTP env vars; no simulated email.
-- **Docker Desktop was unresponsive during closure**: `docker info`/`kubectl` hung; scripts now use bounded timeouts, but full Docker/K8s/Falco auto-restore and controlled Windows restart acceptance were **not verified** in this pass. Do not claim unattended presentation readiness until a controlled restart passes with Docker healthy.
-- **R2 old-token revocation**: owner reported revoked; post-revocation connectivity/sync verified. Keep scheduler running only while production token remains valid.
-- **No commit/tag/push performed**.
+- **Destructive response disabled by default:** `SCS_ALLOW_DESTRUCTIVE_RESPONSE=false`; producer/dispatcher timers disabled; one controlled recovery acceptance passed (48.99s, 13/13 steps) but destructive mode remains operator-authorized only.
+- **R2 sync depends on operator-managed credentials/config** (`/etc/scs-phase2/r2.env`) and outbound connectivity.
+- **WSL keepalive uses Startup-folder launcher** (non-admin). `.wslconfig` `vmIdleTimeout` was not changed (would require WSL restart).
+- **Full pytest suite** is environment-sensitive on this Windows host (collection/run crashed with a pytest internal PosixPath error); focused Stage 10 finalization regression test passed (2 passed).
+- **No commit/tag/push performed.**
 
 ## Phase 2 SOC website and authentication
 

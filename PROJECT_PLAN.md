@@ -6,17 +6,18 @@ security across containerization, vulnerability scanning, Kubernetes isolation,
 runtime monitoring, automated response, local evidence retention, and
 AI-assisted security analysis.
 
-Project status: **Phase 2 complete** — 8 security layers implemented and integrated.
-The original 7-module enforcement path (Modules 1–7) is preserved and wrapped by
-8 additional security layers. Modules 1–5 form the authoritative enforcement
+Project status: **Stage 12 - Final Release (v2.0.0) prepared** (Phase 2 complete; 8 security layers implemented and integrated).
+The original 7-module enforcement path (Modules 1-7) is preserved and wrapped by
+8 additional security layers. Modules 1-5 form the authoritative enforcement
 path, Module 6 provides local evidence retention, and Module 7 provides
 advisory-only AI-assisted analysis. The AI layer never makes or overrides
 enforcement decisions.
 
-Phase 2 final implementation adds a separate SOC website (`website-phase2/`),
-User/Admin authentication with server-side RBAC, twelve security enhancements,
-bounded evidence generation, and Cloudflare R2 scheduler persistence via an
-explicit current-user Windows Task Scheduler task. No Phase 3 is planned.
+**Accepted native Docker/WSL deployment (v2.0.0):** sandbox (`scs-phase2-sandbox`, RC4 hardened image, internal-only), proxy (`scs-phase2-sandbox-proxy`, 127.0.0.1:5500), management (`scs-phase2-management`, deployed image `secure-container-sandbox:phase2-management-rc15-task10f`, 127.0.0.1:5001, RBAC), Tracee sensor scoped to current sandbox, guarded automated recovery (destructive authorization disabled by default), Cloudflare R2 evidence sync (protected config), and automatic Windows-login startup (WSL keepalive + systemd `scs-phase2-startup.service` authoritative). Existing Trivy evidence: RC4 sandbox + RC15b management (CRITICAL/HIGH gate PASS, no rescan).
+
+**Verified acceptance (reused evidence):** Stage 11 startup PASS (boot 2026-12-10 18:56:25 UTC; firewall before sandbox; mgmt/proxy 200; Tracee scoped; timers active; R2 online/healthy; no restart loop). Stage 10/Task 10-G automated recovery PASS - tx `recovery-811da846a4588405cdea11b907f394ba-ca8e0e20809acb9d98e5bc2ed069077b5bef1e71b91114f61357de7a64c7bf12`, state `recovered`, **48.99s**, **13/13 steps** (isolation/removal, approved-image replacement, health+security controls, Tracee reacquisition, fresh evidence, monitoring restoration, endpoints 200). Destructive auth disabled after.
+
+Phase 2 also delivers the separate SOC website (`website-phase2/`), User/Admin auth with server-side RBAC, twelve security enhancements, bounded evidence generation, and Cloudflare R2 scheduler persistence. No Phase 3 is planned.
 
 Modules
 

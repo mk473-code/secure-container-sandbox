@@ -1,0 +1,41 @@
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: sandbox-sensitive-file-access
+  namespace: secure-container-sandbox
+spec:
+  kprobes:
+    - call: "__x64_sys_openat"
+      syscall: true
+      return: false
+      args:
+        - index: 0
+          type: "int"
+        - index: 1
+          type: "string"
+      selectors:
+        - matchArgs:
+            - index: 1
+              operator: "Prefix"
+              values:
+                - "/etc/shadow"
+                - "/etc/sudoers"
+                - "/root/.ssh"
+                - "/root/.bash_history"
+    - call: "__x64_sys_openat2"
+      syscall: true
+      return: false
+      args:
+        - index: 0
+          type: "int"
+        - index: 1
+          type: "string"
+      selectors:
+        - matchArgs:
+            - index: 1
+              operator: "Prefix"
+              values:
+                - "/etc/shadow"
+                - "/etc/sudoers"
+                - "/root/.ssh"
+                - "/root/.bash_history"

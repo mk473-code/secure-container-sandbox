@@ -118,9 +118,11 @@ def create_app():
         from app.phase2_site import phase2_site_bp
         from phase2.auth_api import phase2_auth_bp
         from phase2.api import phase2_bp
+        from phase2.requests_api import requests_bp
         app.register_blueprint(phase2_site_bp)
         app.register_blueprint(phase2_auth_bp)
         app.register_blueprint(phase2_bp)
+        app.register_blueprint(requests_bp)
 
     return app
 

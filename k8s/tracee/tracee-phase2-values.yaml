@@ -1,0 +1,38 @@
+﻿# Clean Phase 2 Tracee values (no copy-paste corruption). Pin image to v0.24.1; image already imported.
+image:
+  repository: docker.io/aquasec/tracee
+  tag: "0.24.1"
+  pullPolicy: Never
+
+# Keep default policy disabled; we manage policies explicitly.
+defaultPolicy: false
+
+operator:
+  create: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  # Privileged removed in customized chart copy (operator does not need host eBPF privileges).
+
+traceeConfig:
+  output:
+    - json
+  server:
+    httpAddress: ":3366"
+    healthz: true
+  # Health endpoint fix (verified live): --server=http-address=:3366 and --server=healthz
+  # Minimal scope/noise reduction handled by Policy objects; keep config simple.
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+tolerations: []

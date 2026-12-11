@@ -1,0 +1,13 @@
+[Unit]
+Description=Run SCS Phase 2 recovery request producer (disabled by default)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=30sec
+AccuracySec=1sec
+RandomizedDelaySec=0
+Unit=scs-phase2-response-producer.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target

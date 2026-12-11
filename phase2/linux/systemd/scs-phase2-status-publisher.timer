@@ -1,0 +1,12 @@
+[Unit]
+Description=Publish SCS Phase 2 runtime status snapshot every 60 seconds
+
+[Timer]
+OnBootSec=30sec
+OnUnitActiveSec=60sec
+AccuracySec=5sec
+Persistent=true
+Unit=scs-phase2-status-publisher.service
+
+[Install]
+WantedBy=timers.target

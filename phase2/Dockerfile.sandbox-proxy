@@ -1,0 +1,28 @@
+﻿# Phase 2 sandbox ingress proxy (hardened, patched base image).
+# Base pinned by digest as required. Package upgrades are applied at build time.
+FROM nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+
+USER 0:0
+# Remove unused NGINX dynamic modules that conflict with the fixed nginx package.
+# Our proxy needs only basic HTTP reverse proxy + Docker DNS resolution.
+# Then apply general security upgrades and explicitly install fixed nginx.
+RUN apk update \
+    && apk upgrade --no-cache \
+    && apk del --no-cache nginx-module-geoip nginx-module-image-filter nginx-module-njs nginx-module-xslt \
+    && if [ -f /etc/nginx/nginx.conf ]; then \
+         sed -i '/load_module[[:space:]].*ngx_http_geoip_module/d; \
+                 /load_module[[:space:]].*ngx_http_image_filter_module/d; \
+                 /load_module[[:space:]].*ngx_http_js_module/d; \
+                 /load_module[[:space:]].*ngx_stream_js_module/d; \
+                 /load_module[[:space:]].*ngx_http_xslt_filter_module/d' /etc/nginx/nginx.conf; \
+       fi \
+    && apk add --no-cache 'nginx=1.30.8-r2' \
+    && nginx -v 2>&1 \
+    && installed="$(apk list --installed 2>/dev/null | awk '/^nginx-[0-9]/{print $1}' | sed 's/^nginx-//' | head -n 1)" \
+    && echo "installed_nginx_package=${installed}" \
+    && [ "${installed}" = "1.30.8-r2" ] \
+    && nginx -t \
+    && rm -rf /var/cache/apk/*
+
+# Restore original non-root user from nginx-unprivileged base (uid/gid 101).
+USER 101:101

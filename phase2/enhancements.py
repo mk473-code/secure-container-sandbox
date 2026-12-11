@@ -40,10 +40,25 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Evidence locations (repository-relative; never printed as absolute paths)
 # ---------------------------------------------------------------------------
 VULN_REPORT = "security/reports/vulnerability-report.json"
+VULN_REPORT_CANDIDATES = (
+    "security/vulnerability-report-sandbox-rc4.json",
+    "security/vulnerability-report-management-rc8.json",
+    "security/vulnerability-report-management-rc7.json",
+    "security/vulnerability-report-management-rc5.json",
+    "security/reports/vulnerability-report.json",
+)
 DEPENDENCY_REPORT = "security/reports/dependency-scan.json"
 SECRET_REPORT = "security/reports/secret-scan.json"
 SBOM_REPORT = "security/reports/sbom.json"
 K8S_POLICY_REPORT = "security/reports/k8s-policy-validation.json"
+
+
+def _resolve_vuln_report(root: Path) -> tuple[Path, str]:
+    for rel in VULN_REPORT_CANDIDATES:
+        path = root / rel
+        if path.exists():
+            return path, rel
+    return root / VULN_REPORT, VULN_REPORT
 ALERT_LOG = "monitoring/alerts/alert-log.jsonl"
 INCIDENT_LOG = "monitoring/incidents/incident-log.jsonl"
 ANALYSIS_LOG = "monitoring/analysis/analysis-log.jsonl"
@@ -60,9 +75,12 @@ FIM_BASENAME = "fim-baseline.json"
 # Small, explicit allow-list.  No caller-supplied path can widen it.
 DEFAULT_FIM_PATTERNS = (
     "app/*.py",
+    "phase2/*.py",
     "security/gate.py",
     "monitoring/detector.py",
     "website/index.html",
+    "website-phase2/index.html",
+    "website-phase2/script.js",
 )
 
 MAX_JSON_BYTES = 2 * 1024 * 1024
@@ -509,7 +527,8 @@ def _ledger_stats(root: Path | str | None = None,
 def _read_risk_evidence(root: Path, missing: list[dict[str, str]]) -> dict[str, Any]:
     ev: dict[str, Any] = {}
 
-    vuln, ok = _read_json(root / VULN_REPORT, missing)
+    vuln_path, vuln_rel = _resolve_vuln_report(root)
+    vuln, ok = _read_json(vuln_path, missing)
     if ok:
         findings: list[dict[str, Any]] = []
         try:
@@ -526,7 +545,7 @@ def _read_risk_evidence(root: Path, missing: list[dict[str, str]]) -> dict[str, 
                         })
         except (TypeError, AttributeError):
             findings = []
-            _record_missing(missing, VULN_REPORT, "unexpected_structure")
+            _record_missing(missing, vuln_rel, "unexpected_structure")
         ev["vulnerabilities"] = {
             "available": True, "total": len(findings),
             "counts": {sev: sum(1 for f in findings if f["severity"] == sev)
@@ -537,9 +556,10 @@ def _read_risk_evidence(root: Path, missing: list[dict[str, str]]) -> dict[str, 
                                     if f["severity"] == "CRITICAL"})[:MAX_ITEMS],
             "artifact": _sanitize_text(vuln.get("ArtifactName") or ""),
             "scanned_at": str(vuln.get("CreatedAt") or ""),
+            "source": vuln_rel,
         }
     else:
-        ev["vulnerabilities"] = {"available": False}
+        ev["vulnerabilities"] = {"available": False, "source": vuln_rel}
 
     alerts, alert_meta = _read_jsonl(root / ALERT_LOG, missing)
     ev["alerts"] = {
@@ -665,7 +685,7 @@ def _risk_factors(ev: dict[str, Any], scope: dict[str, Any] | None = None,
     else:
         f_vuln = factor(50, "unknown",
                         "Vulnerability report unavailable; treated as unknown, never as safe.",
-                        {"source": VULN_REPORT})
+                        {"source": vulns.get("source", VULN_REPORT)})
 
     if alerts["available"]:
         f_alert = factor(_sev_pct(alerts["max_severity"]), "observed",

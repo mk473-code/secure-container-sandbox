@@ -1,0 +1,17 @@
+[Unit]
+Description=SCS Phase 2 Startup (Docker sandbox + firewall + management)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/scs-phase2/scs-phase2-start.sh
+ExecStop=/usr/local/lib/scs-phase2/scs-phase2-stop.sh
+RemainAfterExit=yes
+TimeoutStartSec=300
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target

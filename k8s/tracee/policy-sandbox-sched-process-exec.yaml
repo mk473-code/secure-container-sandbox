@@ -1,0 +1,48 @@
+apiVersion: tracee.aquasec.com/v1beta1
+kind: Policy
+metadata:
+  name: scs-phase2-validation
+spec:
+  scope:
+    - container
+  rules:
+    - event: sched_process_exec
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app
+    - event: security_file_open
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app
+    - event: openat
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app
+    - event: openat2
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app
+    - event: security_socket_connect
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app
+    - event: net_tcp_connect
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app
+    - event: commit_creds
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app
+    - event: setuid
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app
+    - event: setgid
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app
+    - event: setresuid
+      filters:
+        - podNamespace=secure-container-sandbox
+        - containerName=sandbox-app

@@ -1,0 +1,22 @@
+[Unit]
+Description=SCS Phase 2 Tracee Docker Collector (one cycle)
+After=docker.service scs-phase2-startup.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/scs-phase2/scs-phase2-tracee-monitor.sh
+User=root
+Group=root
+WorkingDirectory=/usr/local/lib/scs-phase2/app
+Environment=SCS_RUNTIME_ROOT=/home/neelakanta/scs-phase2-runtime
+Environment=SCS_EXEC_ROOT=/usr/local/lib/scs-phase2/app
+Environment=SCS_TRACEE_PRIVATE_ROOT=/var/lib/scs-phase2/tracee
+EnvironmentFile=/etc/scs-phase2/tracee-monitor.env
+# Defense in depth: collector must never invoke destructive recovery.
+Environment=TRACEE_ENABLE_RESPONSE=false
+Environment=TRACEE_RESPONSE_DRY_RUN=true
+# Recoverable overflow (bounded backlog drain; no skipped/lost published events) uses dedicated exit code 10.
+# Infrastructure failures (exit 2) and unrecoverable failures (exit 1) remain failures.
+SuccessExitStatus=10
+TimeoutStartSec=5min

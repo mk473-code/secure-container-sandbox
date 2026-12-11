@@ -1,0 +1,11 @@
+[Unit]
+Description=Run SCS Phase 2 Watchdog periodically
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60sec
+Persistent=true
+Unit=scs-phase2-watchdog.service
+
+[Install]
+WantedBy=timers.target

@@ -72,6 +72,7 @@ PROTECTED_GET_PREFIXES = (
     "/api/r2/objects",
     "/api/r2/download",
     "/api/r2/pending",
+    "/api/container-recovery-status",
 )
 
 # Routes expensive enough to consume the write budget instead of the read
@@ -388,8 +389,79 @@ def _resolve_path(obj, dotted):
     return cur
 
 
+def _docker_sandbox_status(timeout=10):
+    """Inspect Docker Compose sandbox (read-only) when SCS_SANDBOX_RUNTIME=docker."""
+    container = os.getenv("SCS_DOCKER_SANDBOX_CONTAINER", "scs-phase2-sandbox")
+    status = {
+        "available": False,
+        "runtime": "docker",
+        "namespace": "docker-compose",
+        "deployment": container,
+        "container_name": container,
+        "source": "docker/inspect",
+    }
+    docker = shutil.which("docker")
+    if docker is None:
+        # In-container management may not have docker socket/CLI; still report health probe.
+        health_url = os.getenv("RESPONSE_HEALTH_URL", "http://sandbox:5000/health")
+        health = _probe_app_health(health_url, timeout=3)
+        status["app_health"] = health
+        status["reason"] = "docker_cli_not_available"
+        status["available"] = bool(health.get("reachable"))
+        status["security_controls"] = None
+        status["note"] = "Docker engine inspection unavailable in this runtime; health probe used."
+        return status
+    try:
+        proc = subprocess.run([docker, "inspect", container], capture_output=True, text=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        status["reason"] = "docker_inspect_error"
+        return status
+    if proc.returncode != 0:
+        status["reason"] = "container_not_found"
+        status["detail"] = (proc.stderr or proc.stdout or "").strip()[:200]
+        return status
+    try:
+        arr = json.loads(proc.stdout)
+        obj = arr[0] if isinstance(arr, list) and arr else {}
+    except Exception:
+        status["reason"] = "docker_output_unparseable"
+        return status
+    state = obj.get("State") or {}
+    cfg = obj.get("Config") or {}
+    hostcfg = obj.get("HostConfig") or {}
+    name = str(obj.get("Name") or "").lstrip("/") or container
+    hc = (state.get("Health") or {}).get("Status")
+    running = bool(state.get("Running"))
+    # security controls from actual container config
+    sec = {
+        "runAsNonRoot": str(cfg.get("User") or "") not in ("", "0", "root", "0:0"),
+        "allowPrivilegeEscalation": "no-new-privileges:true" in [str(x).lower() for x in (hostcfg.get("SecurityOpt") or [])] or None,
+        "capabilitiesDropAll": (hostcfg.get("CapDrop") or []) == ["ALL"],
+        "readOnlyRootFilesystem": bool(hostcfg.get("ReadonlyRootfs")),
+        "seccompProfile": next((str(x) for x in (hostcfg.get("SecurityOpt") or []) if str(x).lower().startswith("seccomp")), "docker-default" if running else None),
+    }
+    status.update({
+        "available": True,
+        "container_name": name,
+        "container_id": obj.get("Id"),
+        "image": cfg.get("Image"),
+        "deployment_available": running,
+        "replicas": {"desired": 1, "ready": 1 if running else 0},
+        "pods": {"total": 1, "running": 1 if running else 0},
+        "security_controls": sec,
+        "resources": {"limits": {"memory": hostcfg.get("Memory"), "cpus": hostcfg.get("NanoCpus")}, "requests": {}},
+        "health": {"container_health": hc, "status": state.get("Status")},
+        "restart_policy": (hostcfg.get("RestartPolicy") or {}).get("Name"),
+    })
+    health_url = os.getenv("RESPONSE_HEALTH_URL", "http://127.0.0.1:5500/health")
+    status["app_health"] = _probe_app_health(health_url, timeout=3)
+    return status
+
+
 def get_sandbox_status(kubectl_timeout=10):
     """Inspect the live sandbox deployment (read-only) if possible."""
+    if os.getenv("SCS_SANDBOX_RUNTIME", "").strip().lower() == "docker":
+        return _docker_sandbox_status(timeout=kubectl_timeout)
     status = {"available": False, "namespace": SANDBOX_NAMESPACE,
               "deployment": SANDBOX_DEPLOYMENT}
 
@@ -575,6 +647,22 @@ def api_incidents():
     return jsonify({"ok": True, "log": "incident-log",
                     **result, "limit": limit,
                     "note": "read-only view of Module 5 audit records"})
+
+@api_bp.get('/container-recovery-status')
+def api_container_recovery_status():
+    """Read-only authoritative recovery/transaction status for dashboard.
+
+    Protected by existing API guard/protected-read auth. No privileged controls.
+    Authoritative transaction state is never overridden by app-visible incident logs.
+    """
+    limit, err = _parse_limit(request.args.get('limit'))
+    if err:
+        return _error(err)
+    from monitoring.recovery_status import list_recovery_status
+    data = list_recovery_status(limit=limit)
+    # Do not expose signing keys, tx dirs, or privileged controls.
+    return jsonify({**data, 'limit': limit, 'note': 'read-only authoritative recovery status'})
+
 
 
 @api_bp.get("/security/scan")

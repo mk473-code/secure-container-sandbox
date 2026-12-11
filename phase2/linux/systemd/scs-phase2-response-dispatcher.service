@@ -1,0 +1,22 @@
+[Unit]
+Description=SCS Phase 2 Guarded Recovery Request Dispatcher (disabled by default)
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/usr/local/lib/scs-phase2/app
+EnvironmentFile=-/etc/scs-phase2/recovery.env
+Environment=SCS_ALLOW_DESTRUCTIVE_RESPONSE=false
+Environment=SCS_DESTRUCTIVE_RESPONSE_APPROVED=
+Environment=SCS_RESPONSE_REQUEST_DIR=/var/lib/scs-phase2/response/requests
+Environment=SCS_RESPONSE_PROCESSED_DIR=/var/lib/scs-phase2/response/requests_processed
+Environment=SCS_RESPONSE_REQUEST_KEY_FILE=/var/lib/scs-phase2/response/request_auth.key
+Environment=SCS_RESPONSE_DISPATCH_MAX=10
+Environment=SCS_RESPONSE_RUNNER_TIMEOUT_SECONDS=330
+ExecStart=/usr/bin/python3 /usr/local/lib/scs-phase2/app/scripts/docker_response_request_dispatcher.py
+# Dry-run only by default. Do NOT add --execute without protected admin approval.
+
+[Install]
+WantedBy=multi-user.target

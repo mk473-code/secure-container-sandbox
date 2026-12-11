@@ -1,0 +1,4 @@
+﻿{
+  "cutover_time": "2026-12-06T00:00:00+00:00",
+  "notes": "Set to the actual migration cutover UTC timestamp before enabling tetragon-monitor response path. Tetragon events before this time are ignored by detector when --cutover-file is provided."
+}

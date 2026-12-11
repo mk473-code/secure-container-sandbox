@@ -34,6 +34,25 @@ import sys
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+try:
+    from monitoring.tetragon_adapter import parse_tetragon_event, classify_tetragon_event, load_cutover_time
+except Exception:
+    try:
+        from tetragon_adapter import parse_tetragon_event, classify_tetragon_event, load_cutover_time
+    except Exception:
+        parse_tetragon_event = None
+        classify_tetragon_event = None
+        load_cutover_time = None
+try:
+    from monitoring.tracee_adapter import parse_tracee_event, classify_tracee_event, load_cutover_time as load_tracee_cutover_time
+except Exception:
+    try:
+        from tracee_adapter import parse_tracee_event, classify_tracee_event, load_cutover_time as load_tracee_cutover_time
+    except Exception:
+        parse_tracee_event = None
+        classify_tracee_event = None
+        load_tracee_cutover_time = None
+
 # Falco rule names produced by monitoring/falco-rules/sandbox-rules.yaml.
 SANDBOX_RULES = {
     "Sandbox Shell Spawned": "CRITICAL",
@@ -129,12 +148,12 @@ def parse_falco_event(line):
     return event if isinstance(event, dict) else None
 
 
-def classify_event(event):
+def classify_event(event, reject_stale=True):
     rule = event.get("rule", "")
     if rule not in SANDBOX_RULES:
         return None
     event_time = event.get("time") or datetime.now(timezone.utc).isoformat()
-    if _is_stale(event_time):
+    if reject_stale and _is_stale(event_time):
         return None
     falco_priority = str(event.get("priority", "UNKNOWN")).upper()
     output = event.get("output", "")
@@ -199,14 +218,37 @@ def _load_previous_fingerprints(log_path):
 
 
 def write_alert(alert, log_path=DEFAULT_ALERT_LOG, dedupe=True):
+    import time as _time
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    if dedupe:
-        seen = _load_previous_fingerprints(log_path)
-        if alert.get("fingerprint") in seen:
-            return False
-    with open(log_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(alert, separators=(",", ":")) + "\n")
-    return True
+    lock_path = log_path.with_suffix(log_path.suffix + ".lock")
+    for _ in range(50):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+            break
+        except FileExistsError:
+            try:
+                if lock_path.exists() and (_time.time() - lock_path.stat().st_mtime) > 30:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except Exception:
+                pass
+            _time.sleep(0.1)
+    else:
+        pass
+    try:
+        if dedupe:
+            seen = _load_previous_fingerprints(log_path)
+            if alert.get("fingerprint") in seen:
+                return False
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(alert, separators=(",", ":")) + "\n")
+        return True
+    finally:
+        try:
+            lock_path.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 def max_severity(alerts):
@@ -226,23 +268,56 @@ def exit_code_for(alerts):
     return 2
 
 
-def run(stream, log_path=DEFAULT_ALERT_LOG, dedupe=True, reject_stale=True):
+def run(stream, log_path=DEFAULT_ALERT_LOG, dedupe=True, reject_stale=True, cutover_time=None):
     alerts = []
     for line in stream:
+        alert = None
+        # Phase 1/Falco path (preserved)
         event = parse_falco_event(line)
-        if event is None:
-            continue
-        alert = classify_event(event)
-        if alert is None:
-            continue
-        if write_alert(alert, log_path, dedupe=dedupe):
-            alerts.append(alert)
+        if event is not None:
+            # Only treat as Falco if it looks like a Falco event; otherwise fall through to Tetragon.
+            looks_falco = isinstance(event.get("rule"), str) or "output_fields" in event or "priority" in event
+            if looks_falco:
+                alert = classify_event(event, reject_stale=reject_stale)
+                if alert is not None:
+                    if write_alert(alert, log_path, dedupe=dedupe):
+                        alerts.append(alert)
+                continue
+        # Phase 2/Tetragon path (additive)
+        if parse_tetragon_event is not None and classify_tetragon_event is not None:
+            tevent = parse_tetragon_event(line)
+            if tevent is not None:
+                alert = classify_tetragon_event(tevent, cutover_time=cutover_time, reject_stale=reject_stale)
+                if alert is not None:
+                    if write_alert(alert, log_path, dedupe=dedupe):
+                        alerts.append(alert)
+                continue
+        # Phase 2/Tracee path (additive)
+        if parse_tracee_event is not None and classify_tracee_event is not None:
+            tr_event = parse_tracee_event(line)
+            if tr_event is not None:
+                runtime_mode = os.environ.get("SCS_TRACEE_RUNTIME_MODE", "kubernetes").strip().lower()
+                # Trusted collector-to-detector path only (explicit opt-in, Docker path only).
+                trust_capture_ts = (
+                    runtime_mode == "docker"
+                    and os.environ.get("SCS_TRACEE_TRUST_CAPTURE_TIMESTAMP", "false").strip().lower() == "true"
+                )
+                alert = classify_tracee_event(
+                    tr_event,
+                    cutover_time=cutover_time,
+                    reject_stale=reject_stale,
+                    runtime_mode=runtime_mode,
+                    trust_capture_timestamp=trust_capture_ts,
+                )
+                if alert is not None:
+                    if write_alert(alert, log_path, dedupe=dedupe):
+                        alerts.append(alert)
     return exit_code_for(alerts), alerts
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Detect suspicious runtime activity from Falco output.")
+        description="Detect suspicious runtime activity from Falco/Tetragon/Tracee JSON output (Phase 2).")
     parser.add_argument(
         "--alert-log", type=Path, default=DEFAULT_ALERT_LOG,
         help="Path of the JSON-lines alert log")
@@ -255,10 +330,45 @@ def main(argv=None):
     parser.add_argument(
         "--allow-stale", action="store_true",
         help="Do not reject stale (old) events.")
+    parser.add_argument(
+        "--cutover-file", type=Path, default=None,
+        help="JSON file containing cutover_time; Tetragon/Tracee events before cutover are ignored.")
+    parser.add_argument(
+        "--cutover-time", type=str, default=None,
+        help="ISO8601 cutover timestamp (alternative to --cutover-file; avoids file access).")
+    parser.add_argument(
+        "--require-cutover", action="store_true",
+        help="Fail closed when cutover file is missing/invalid (required for automated Phase 2 sensor response).")
     args = parser.parse_args(argv)
+    cutover_time = None
+    cutover_invalid = False
+    if args.cutover_time:
+        try:
+            ct = str(args.cutover_time).strip().replace('Z', '+00:00')
+            cutover_time = datetime.fromisoformat(ct)
+            if cutover_time.tzinfo is None:
+                cutover_time = cutover_time.replace(tzinfo=timezone.utc)
+            cutover_time = cutover_time.astimezone(timezone.utc)
+        except Exception:
+            cutover_time = None
+            cutover_invalid = True
+    elif args.cutover_file is not None:
+        loader = load_cutover_time or load_tracee_cutover_time
+        if loader is None:
+            cutover_invalid = True
+        else:
+            cutover_time = loader(args.cutover_file)
+            if not cutover_time:
+                cutover_invalid = True
+    elif args.require_cutover:
+        cutover_invalid = True
+    if args.require_cutover and cutover_invalid:
+        print("[DETECTOR] ERROR: missing or invalid Tetragon cutover checkpoint; failing closed", file=sys.stderr)
+        return 3
     code, alerts = run(sys.stdin, args.alert_log,
                        dedupe=not args.no_dedupe,
-                       reject_stale=not args.allow_stale)
+                       reject_stale=not args.allow_stale,
+                       cutover_time=cutover_time)
     for alert in alerts:
         print(f"[ALERT] {alert['severity']:8s} {alert['rule']}: "
               f"{alert['output']}", file=sys.stderr)

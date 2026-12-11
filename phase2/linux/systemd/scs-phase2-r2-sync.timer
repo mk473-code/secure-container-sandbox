@@ -1,0 +1,11 @@
+[Unit]
+Description=Run SCS Phase 2 R2 Sync every 600 seconds
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=600sec
+Persistent=true
+Unit=scs-phase2-r2-sync.service
+
+[Install]
+WantedBy=timers.target

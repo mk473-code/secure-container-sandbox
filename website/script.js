@@ -20,12 +20,11 @@ var API_BASE = (function () {
     try {
         var loc = window.location;
         if (loc && (loc.protocol === "http:" || loc.protocol === "https:") &&
-            (loc.hostname === "127.0.0.1" || loc.hostname === "localhost") &&
-            String(loc.port) === "5000") {
+            (loc.hostname === "127.0.0.1" || loc.hostname === "localhost")) {
             return ""; /* backend-served page: same origin as /api/* */
         }
     } catch (e) { /* non-browser context: keep the explicit default */ }
-    return "http://127.0.0.1:5000";
+    return "http://127.0.0.1:5500";
 })();
 
 /* Shared data store — populated by async fetch calls. */
@@ -1122,38 +1121,38 @@ function refreshAll() {
     disableRefresh();
     showHint("Refreshing — contacting backend…");
 
-    fetchConfig();
-    fetchEndpoint("/api/health", "health");
-    fetchEndpoint("/api/modules", "modules");
-    fetchEndpoint("/api/sandbox", "sandbox");
-    fetchEndpoint("/api/detections", "detections");
-    fetchEndpoint("/api/incidents", "incidents");
-    fetchEndpoint("/api/security/scan", "scanReport");
-    fetchEndpoint("/api/ai/analysis", "aiAnalysis");
-    fetchEndpoint("/api/ai/reports", "aiReports");
+    var promises = [
+        fetchConfig(),
+        fetchEndpoint("/api/health", "health"),
+        fetchEndpoint("/api/modules", "modules"),
+        fetchEndpoint("/api/sandbox", "sandbox"),
+        fetchEndpoint("/api/detections", "detections"),
+        fetchEndpoint("/api/incidents", "incidents"),
+        fetchEndpoint("/api/security/scan", "scanReport"),
+        fetchEndpoint("/api/ai/analysis", "aiAnalysis"),
+        fetchEndpoint("/api/ai/reports", "aiReports"),
 
-    /* Phase 2 endpoints */
-    fetchEndpoint("/api/sbom", "sbom");
-    fetchEndpoint("/api/dependency-scan", "depScan");
-    fetchEndpoint("/api/secret-scan", "secretScan");
-    fetchEndpoint("/api/image-integrity", "imageIntegrity");
-    fetchEndpoint("/api/k8s-policy", "k8sPolicy");
-    fetchEndpoint("/api/audit/summary", "auditSummary");
-    fetchEndpoint("/api/audit/verify", "auditVerify");
+        /* Phase 2 endpoints */
+        fetchEndpoint("/api/sbom", "sbom"),
+        fetchEndpoint("/api/dependency-scan", "depScan"),
+        fetchEndpoint("/api/secret-scan", "secretScan"),
+        fetchEndpoint("/api/image-integrity", "imageIntegrity"),
+        fetchEndpoint("/api/k8s-policy", "k8sPolicy"),
+        fetchEndpoint("/api/audit/summary", "auditSummary"),
+        fetchEndpoint("/api/audit/verify", "auditVerify"),
 
-    /* Phase 2 - additional endpoints */
-    fetchEndpoint("/api/threat-intelligence/indicators", "tiIndicators");
-    fetchEndpoint("/api/risk/score", "riskScore");
-    fetchEndpoint("/api/analytics", "analytics");
-    fetchEndpoint("/api/investigation/timeline", "investigationTimeline");
-    fetchEndpoint("/api/notifications/status", "notifStatus");
-    fetchEndpoint("/api/recovery/status", "drStatus");
-    fetchEndpoint("/api/image-signing/verify", "imageSigningStatus");
-    fetchEndpoint("/api/r2/status", "r2status");
+        /* Phase 2 - additional endpoints */
+        fetchEndpoint("/api/threat-intelligence/indicators", "tiIndicators"),
+        fetchEndpoint("/api/risk/score", "riskScore"),
+        fetchEndpoint("/api/analytics", "analytics"),
+        fetchEndpoint("/api/investigation/timeline", "investigationTimeline"),
+        fetchEndpoint("/api/notifications/status", "notifStatus"),
+        fetchEndpoint("/api/recovery/status", "drStatus"),
+        fetchEndpoint("/api/image-signing/verify", "imageSigningStatus"),
+        fetchEndpoint("/api/r2/status", "r2status")
+    ];
 
-    Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-                        11, 12, 13, 14, 15, 16, 17, 18, 19,
-                        20, 21, 22, 23, 24]).then(function () {
+    Promise.allSettled(promises).then(function () {
         refreshInFlight = false;
         enableRefresh();
         render();
