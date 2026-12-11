@@ -20,7 +20,10 @@ export async function onRequest(context) {
     }), { status: 503, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
   }
 
-  const target = "http://127.0.0.1:5001" + path;
+  // Map public /api/health to backend /health (backend health endpoint is /health).
+  // Preserve all other /api/* paths as-is.
+  const backendPath = (url.pathname === "/api/health") ? ("/health" + url.search) : path;
+  const target = "http://127.0.0.1:5001" + backendPath;
   const headers = new Headers(request.headers);
   headers.set("X-Forwarded-Proto", "https");
   headers.set("X-Forwarded-Host", url.host);

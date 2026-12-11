@@ -1,22 +1,22 @@
 /**
- * Cloudflare Worker: scs-api-gateway (reference)
+ * Cloudflare Worker: scs-api-gateway (reference/final)
  * Binding: SCS_BACKEND -> VPC service scs-backend (origin http://127.0.0.1:5001)
- * Deploy via Cloudflare dashboard or wrangler (no secrets in code).
+ * Keep direct public worker access disabled; use Pages service binding.
  */
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname + url.search;
 
-    if (url.pathname === "/health") {
-      // Gateway health + real backend probe (no fake success)
-      if (!env.SCS_BACKEND) {
+    // Health probe: accept /health and /api/health, map to backend /health.
+    if (url.pathname === "/health" || url.pathname === "/api/health") {
+      if (!env.SCS_BACKEND || typeof env.SCS_BACKEND.fetch !== "function") {
         return json({ status: "degraded", service: "scs-api-gateway", backend: "unavailable", reason: "binding_missing" }, 503);
       }
       try {
         const r = await env.SCS_BACKEND.fetch("http://127.0.0.1:5001/health", { method: "GET" });
         const body = await r.text();
-        return new Response(body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store" } });
+        return new Response(body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json; charset=utf-8", "cache-control": "no-store" } });
       } catch (e) {
         return json({ status: "degraded", service: "scs-api-gateway", backend: "unavailable" }, 502);
       }
@@ -25,7 +25,7 @@ export default {
     if (!(url.pathname === "/api" || url.pathname.startsWith("/api/"))) {
       return json({ status: "error", message: "not_found" }, 404);
     }
-    if (!env.SCS_BACKEND) {
+    if (!env.SCS_BACKEND || typeof env.SCS_BACKEND.fetch !== "function") {
       return json({ status: "error", service: "scs-api-gateway", backend: "unavailable", reason: "binding_missing" }, 503);
     }
 
