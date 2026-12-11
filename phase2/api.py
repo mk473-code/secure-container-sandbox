@@ -212,12 +212,26 @@ def _collect_image_identity_digests(image_ref: str | None, image_id: str | None)
                 capture_output=True, text=True, timeout=10)
             if cp.returncode == 0 and cp.stdout:
                 import re as _re
-                # Collect only index/manifest digests (identity), not config/layer digests.
-                for line in cp.stdout.lower().splitlines():
-                    if "index" in line or "manifest" in line:
+                # Collect only index/manifest identity digests, not config/layer digests.
+                # For manifest digests, reject foreign-platform manifests in multi-platform indexes.
+                lines = cp.stdout.lower().splitlines()
+                for i, line in enumerate(lines):
+                    if "index" in line:
                         for m in _re.findall(r"sha256:[0-9a-f]{64}", line):
                             digests.add(m)
-                # Fallback: if no manifest/index lines parsed, do not guess.
+                    elif "manifest" in line:
+                        # Look ahead for platform annotation (ctr inspect tree shows Platform nearby).
+                        window = " ".join(lines[i:i+4])
+                        if "platform:" in window:
+                            # Only accept the deployed platform manifest.
+                            if "linux/amd64" in window and "unknown/unknown" not in window:
+                                for m in _re.findall(r"sha256:[0-9a-f]{64}", line):
+                                    digests.add(m)
+                            # else foreign/attestation platform manifest: skip
+                        else:
+                            # Single-platform manifest (no platform annotation) - accept.
+                            for m in _re.findall(r"sha256:[0-9a-f]{64}", line):
+                                digests.add(m)
         except Exception:
             pass
     # Also resolve by docker exec ctr images ls for matching image IDs
@@ -241,10 +255,20 @@ def _collect_image_identity_digests(image_ref: str | None, image_id: str | None)
                                     capture_output=True, text=True, timeout=10)
                                 if cp2.returncode == 0:
                                     import re as _re
-                                    for line in cp2.stdout.lower().splitlines():
-                                        if "index" in line or "manifest" in line:
+                                    lines2 = cp2.stdout.lower().splitlines()
+                                    for i, line in enumerate(lines2):
+                                        if "index" in line:
                                             for m in _re.findall(r"sha256:[0-9a-f]{64}", line):
                                                 digests.add(m)
+                                        elif "manifest" in line:
+                                            window = " ".join(lines2[i:i+4])
+                                            if "platform:" in window:
+                                                if "linux/amd64" in window and "unknown/unknown" not in window:
+                                                    for m in _re.findall(r"sha256:[0-9a-f]{64}", line):
+                                                        digests.add(m)
+                                            else:
+                                                for m in _re.findall(r"sha256:[0-9a-f]{64}", line):
+                                                    digests.add(m)
                             except Exception:
                                 pass
         except Exception:
@@ -427,8 +451,11 @@ def _vuln_summary() -> dict[str, Any]:
 def _falco_alert_summary() -> dict[str, Any]:
     path = PROJECT_ROOT / "monitoring" / "alerts" / "alert-log.jsonl"
     if not path.exists():
-        return {"available": False, "status": "unavailable", "reason": "alert_log_not_found",
-                "source": "monitoring/alerts/alert-log.jsonl"}
+        return {
+            "available": False, "status": "unavailable", "live": False, "live_status": "unavailable",
+            "evidence_present": False, "reason": "alert_log_not_found",
+            "source": "monitoring/alerts/alert-log.jsonl",
+        }
     counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
     total = 0
     last_ts = None
@@ -454,11 +481,21 @@ def _falco_alert_summary() -> dict[str, Any]:
                 if ts is not None:
                     last_ts = ts
     except Exception:
-        return {"available": False, "status": "unavailable", "reason": "alert_log_unreadable",
-                "source": "monitoring/alerts/alert-log.jsonl"}
+        return {
+            "available": False, "status": "unavailable", "live": False, "live_status": "unknown",
+            "evidence_present": False, "reason": "alert_log_unreadable",
+            "source": "monitoring/alerts/alert-log.jsonl",
+        }
+    # Falco live sensor status is not inferred from historical alert logs.
+    # Without a verified live sensor snapshot/process check, report as not observed.
+    live = False
+    live_status = "not_observed"
     return {
-        "available": True,
-        "status": "ok",
+        "available": total > 0,
+        "evidence_present": total > 0,
+        "live": live,
+        "live_status": live_status,
+        "status": "historical_evidence_only" if total > 0 else "no_findings",
         "source": "monitoring/alerts/alert-log.jsonl",
         "total": total,
         "counts": counts,

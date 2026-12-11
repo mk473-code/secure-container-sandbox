@@ -263,6 +263,36 @@ import@{deployed}
         self.assertFalse(out["current_for_deployed_image"])
         self.assertEqual(out["reason"], "missing_verified_image_identity")
 
+    def test_foreign_platform_manifest_in_same_multiplatform_index_is_rejected(self):
+        # Same multi-platform index contains both amd64 and arm64 manifests.
+        # Report was scanned for the arm64 manifest digest; deployed is this index on amd64 host.
+        # Must NOT be accepted as current for the deployed image.
+        deployed = "sha256:" + "aa" * 32
+        arm64_manifest = "sha256:" + "bb" * 32
+        amd64_manifest = "sha256:" + "cc" * 32
+        nested_index = "sha256:" + "dd" * 32
+        ctr_stdout = f"""
+import@{deployed}
+└── application/vnd.oci.image.index.v1+json @{deployed}
+    └── application/vnd.oci.image.index.v1+json @{nested_index}
+        ├── application/vnd.oci.image.manifest.v1+json @{amd64_manifest}
+        │   │    Platform: linux/amd64
+        │   ├── application/vnd.oci.image.config.v1+json @sha256:{'11' * 32}
+        ├── application/vnd.oci.image.manifest.v1+json @{arm64_manifest}
+        │   │    Platform: linux/arm64
+        │   ├── application/vnd.oci.image.config.v1+json @sha256:{'22' * 32}
+"""
+        from unittest.mock import patch
+
+        with patch.object(phase2_api_mod.subprocess, "run", side_effect=self._mock_ctr_inspect(
+            ctr_stdout, known_refs={deployed, "scs-deployed:test"})):
+            out = phase2_api_mod._classify_vuln_evidence(
+                {"available": True, "image_id": arm64_manifest, "artifact": "img:arm64"},
+                "docker.io/library/scs-deployed:test", deployed)
+        self.assertEqual(out["evidence_status"], "historical_mismatch")
+        self.assertFalse(out["current_for_deployed_image"])
+        self.assertEqual(out["reason"], "scan_image_id_mismatch")
+
 
 if __name__ == "__main__":
     unittest.main()
