@@ -110,6 +110,18 @@ monitoring/r2/*.local
 Final Year Project - Phase2/
 Final Year Project - Phase2.zip
 
+# Local temp/junk and accidental files (never commit)
+*.bak
+*.tmp
+tmp_test_*/
+..venvScriptspython.exe
+cd
+STAGE9_FINAL_VERDICT.txt
+OPERATIONAL_MONITORING_EPOCH.md
+run_test.py
+test_replay_integration.py
+scripts/add_test.py
+
 
 # Runtime alert/tracee state (generated)
 monitoring/alerts/tracee-dedup.sqlite3
