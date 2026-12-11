@@ -110,9 +110,9 @@ tolerations:
     operator: Exists
     effect: NoSchedule
 
-# Falcoctl artifact config: install rules only. The container plugin OCI
-# artifact pull from ghcr.io stalled on this 8GB host/network; the plugin
-# .so is copied from the official Falco image by the init container below.
+# Falcoctl artifact config: install RULES ONLY. Container plugin is copied
+# from the pinned Falco image by init container below (no OCI plugin pull).
+# allowedTypes excludes plugin to prevent duplicate plugin installation.
 falcoctl:
   artifact:
     install:
@@ -122,6 +122,18 @@ falcoctl:
       enabled: false
       refs:
         - falco-rules:5
+  config:
+    artifact:
+      allowedTypes:
+        - rulesfile
+      install:
+        refs:
+          - falco-rules:5
+        resolveDeps: false
+      follow:
+        enabled: false
+        refs:
+          - falco-rules:5
 
 # Evidence-supported recovery: copy container plugin from the official Falco
 # image (digest pinned) into /plugins shared volume. No hostPath.

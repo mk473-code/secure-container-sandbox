@@ -1,0 +1,18 @@
+# Nginx HTTPS reverse proxy example (alternative to Caddy). Use certbot-managed certs.
+server {
+    listen 443 ssl http2;
+    server_name scs.example.com;
+    ssl_certificate /etc/letsencrypt/live/scs.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/scs.example.com/privkey.pem;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    location / {
+        proxy_pass http://127.0.0.1:5001;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+server { listen 80; server_name scs.example.com; return 301 https://$host$request_uri; }

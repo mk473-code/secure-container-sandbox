@@ -519,14 +519,35 @@ def get_sandbox_status(kubectl_timeout=10):
     out, err = _run_kubectl(
         ["get", "pods", "-n", SANDBOX_NAMESPACE, "-o", "json"],
         timeout=kubectl_timeout)
+    pod_image = None
+    pod_image_id = None
+    pod_name = None
     if err is None:
         try:
             pods = json.loads(out).get("items", [])
             running = sum(1 for p in pods
                           if p.get("status", {}).get("phase") == "Running")
             status["pods"] = {"total": len(pods), "running": running}
+            # Best-effort workload identity/image evidence from live pod status.
+            for pod in pods:
+                pstatus = pod.get("status", {}) or {}
+                cstatuses = (pstatus.get("containerStatuses") or []) + (pstatus.get("initContainerStatuses") or [])
+                for cs in cstatuses:
+                    if cs.get("name") == container.get("name") or not pod_image_id:
+                        pod_image = cs.get("image") or pod_image
+                        pod_image_id = cs.get("imageID") or pod_image_id
+                        pod_name = pod.get("metadata", {}).get("name") or pod_name
+                if pod_image_id:
+                    break
         except json.JSONDecodeError:
             status["pods"] = None
+
+    # Expose workload identity for dashboard/vulnerability matching (read-only).
+    status["pod_name"] = pod_name
+    status["image"] = pod_image or container.get("image")
+    status["image_id"] = pod_image_id
+    # Also expose config image for reference (not a trusted runtime digest).
+    status["configured_image"] = container.get("image")
 
     # Application health via the existing local /health endpoint
     # (same URL the Module 5 verification uses). Non-fatal if unreachable.

@@ -6,18 +6,22 @@ from monitoring.docker_adapter import inspect_container, planned_response, secur
 
 
 def test_validate_target_happy_path():
-    alert = {"container": "scs-phase2-sandbox", "container_id": "abc123"}
+    full_id = "abc123def456" + ("0" * 52)  # 64-hex full container id
+    alert = {"container": "scs-phase2-sandbox", "container_id": full_id}
     container = {
         "available": True,
         "name": "scs-phase2-sandbox",
-        "id": "abc123def456",
+        "id": full_id,
         "image": "secure-container-sandbox:phase2-sandbox-rc4",
         "running": True,
         "status": "running",
-        "labels": {"com.docker.compose.service": "sandbox"},
+        "labels": {
+            "com.docker.compose.service": "sandbox",
+            "com.docker.compose.project": "scs-phase2",
+        },
     }
     ok, detail = validate_target(alert, container)
-    assert ok is True
+    assert ok is True, detail
     assert detail == "docker_target_valid"
 
 
@@ -101,7 +105,8 @@ def test_compose_phase2_has_required_hardening():
 
 def test_sandbox_proxy_config_forwards_only_to_sandbox():
     text = Path("phase2/sandbox-proxy.conf").read_text(encoding="utf-8")
-    assert "set $sandbox_upstream http://sandbox:5000;" in text
+    # Stable container_name upstream avoids stale compose service alias after recovery.
+    assert "set $sandbox_upstream http://scs-phase2-sandbox:5000;" in text
     assert "proxy_pass $sandbox_upstream;" in text
     assert "resolver 127.0.0.11" in text
     assert "listen 8080;" in text

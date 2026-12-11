@@ -467,6 +467,7 @@ def _k8s_sandbox_summary() -> dict[str, Any]:
 
 @phase2_bp.get("/overview")
 @require_auth
+@needs("metrics:read")
 def overview(sess: dict[str, Any]):
     risk, risk_error = _safe_call(enhancements.container_risk_score)
     notifications, notif_error = _safe_call(enhancements.notification_events)
@@ -478,11 +479,60 @@ def overview(sess: dict[str, Any]):
         r2_status, r2_error = {}, (str(exc), 503)
 
     # Trusted runtime status first (needed for immutable image identity matching below).
-    try:
-        from monitoring.docker_adapter import inspect_container as _inspect
-        docker_runtime = _inspect()
-    except Exception:
-        docker_runtime = {"available": False, "status": "unavailable", "reason": "docker_status_unavailable"}
+    # Prefer configured active runtime. Kubernetes mode must not accidentally select unrelated Docker containers.
+    runtime_mode = (os.environ.get("SCS_SANDBOX_RUNTIME", "") or "").strip().lower()
+    docker_runtime = {"available": False, "status": "unavailable", "reason": "docker_status_unavailable"}
+    k8s_runtime = None
+
+    def _load_docker_runtime():
+        try:
+            from monitoring.docker_adapter import inspect_container as _inspect
+            return _inspect()
+        except Exception:
+            return {"available": False, "status": "unavailable", "reason": "docker_status_unavailable"}
+
+    def _load_k8s_runtime():
+        try:
+            return _k8s_sandbox_summary()
+        except Exception:
+            return {"available": False, "status": "unavailable", "reason": "kubernetes_status_unavailable"}
+
+    if runtime_mode == "docker":
+        docker_runtime = _load_docker_runtime()
+        if not (isinstance(docker_runtime, dict) and docker_runtime.get("available")):
+            k8s_runtime = _load_k8s_runtime()
+    else:
+        # Default/Kubernetes mode: prefer configured Kubernetes sandbox.
+        k8s_runtime = _load_k8s_runtime()
+        if not (isinstance(k8s_runtime, dict) and k8s_runtime.get("available")):
+            docker_runtime = _load_docker_runtime()
+
+    # Select active runtime evidence provider.
+    runtime_source = "docker/inspect"
+    runtime_obj = docker_runtime if isinstance(docker_runtime, dict) and docker_runtime.get("available") else None
+    if runtime_obj is None and isinstance(k8s_runtime, dict) and k8s_runtime.get("available"):
+        # Kubernetes is the active runtime evidence provider (read-only kubectl/pod status).
+        k8s_sec = k8s_runtime.get("security_controls") or {}
+        k8s_image = str(k8s_runtime.get("image") or k8s_runtime.get("configured_image") or "").strip() or None
+        k8s_image_id = str(k8s_runtime.get("image_id") or "").strip() or None
+        pod_name = str(k8s_runtime.get("pod_name") or "").strip() or None
+        running = bool(k8s_runtime.get("deployment_available")) or int(((k8s_runtime.get("pods") or {}).get("running")) or 0) > 0
+        runtime_source = str(k8s_runtime.get("source") or "kubectl/get_sandbox_status")
+        runtime_obj = {
+            "available": True,
+            "status": "running" if running else "unavailable",
+            "name": pod_name or k8s_runtime.get("deployment"),
+            "id_short": (pod_name[:12] if pod_name else None),
+            "id": pod_name,
+            "image": k8s_image,
+            "image_id": k8s_image_id,
+            "readonly_rootfs": k8s_sec.get("readOnlyRootFilesystem"),
+            "cap_drop": ["ALL"] if k8s_sec.get("capabilitiesDropAll") else [],
+            "security_opt": ["no-new-privileges:true"] if k8s_sec.get("allowPrivilegeEscalation") is False else [],
+            "user": "non-root" if k8s_sec.get("runAsNonRoot") else "unknown",
+            "source": runtime_source,
+        }
+        docker_runtime = {**(docker_runtime if isinstance(docker_runtime, dict) else {}), **runtime_obj}
 
     vuln = _vuln_summary()
     # Do not present mismatched/historical scan as current zero-vuln evidence for deployed image.
@@ -490,6 +540,9 @@ def overview(sess: dict[str, Any]):
     try:
         deployed_image = str((docker_runtime or {}).get("image") or "").strip() or None
         deployed_image_id = str((docker_runtime or {}).get("image_id") or "").strip() or None
+        # K8s imageID may be docker-pullable://...@sha256:...; normalize to sha256:... for matching.
+        if deployed_image_id and "sha256:" in deployed_image_id:
+            deployed_image_id = "sha256:" + deployed_image_id.split("sha256:", 1)[1].strip()
 
         # Prefer a report whose immutable image_id matches the deployed sandbox image.
         # When multiple reports match same image ID, prefer newest valid scan.
