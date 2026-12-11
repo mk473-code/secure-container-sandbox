@@ -60,12 +60,29 @@
   function showMsg(id, msg, kind="error"){ const el=$(id); if(!el) return; el.hidden=false; el.textContent=msg; el.className = kind==="error"?"form-error":"form-success"; }
   function clearMsg(...ids){ ids.forEach(id=>{const el=$(id); if(el){el.hidden=true; el.textContent="";}}); }
 
+  const API_BASE = (() => {
+    try {
+      const loc = window.location;
+      if (!loc || (loc.protocol !== "http:" && loc.protocol !== "https:")) return "";
+      const override = String(window.SCS_API_BASE || "").trim();
+      if (override) return override.replace(/\/+$/, "");
+      const host = loc.hostname;
+      const isLocal = host === "127.0.0.1" || host === "localhost" || host === "::1";
+      if (isLocal) {
+        if (loc.port === "5001" || loc.port === "5500" || loc.port === "") return "";
+        return "http://127.0.0.1:5001";
+      }
+      return ""; /* public origin: same-origin only; use Tunnel/proxy for /api when approved */
+    } catch { return ""; }
+  })();
+
   async function api(path, opts={}) {
+    const url = /^https?:\/\//i.test(path) ? path : (API_BASE + path);
     const o = { method: opts.method||"GET", headers: {"Accept":"application/json", ...(opts.headers||{})}, credentials:"same-origin" };
     if (opts.body !== undefined) { o.headers["Content-Type"]="application/json"; o.body = JSON.stringify(opts.body); }
     if (o.method !== "GET" && o.method !== "HEAD" && state.csrf) o.headers["X-CSRF-Token"] = state.csrf;
     let res, json;
-    try { res = await fetch(path, o); } catch (e) { setConn(false, "Backend unreachable"); throw Object.assign(new Error("Cannot reach backend."), {status:0}); }
+    try { res = await fetch(url, o); } catch (e) { setConn(false, "Backend unreachable"); throw Object.assign(new Error("Cannot reach backend."), {status:0}); }
     try { json = await res.json(); } catch { json = null; }
     if (json && json.csrf_token) state.csrf = json.csrf_token;
     setConn(true, "Connected");

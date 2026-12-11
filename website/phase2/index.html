@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Secure Container Sandbox Phase 2 - professional security management console.">
+  <title>Secure Container Sandbox - Phase 2</title>
+  <link rel="stylesheet" href="/phase2/style.css?v=4">
+</head>
+<body data-auth="public" data-theme="light">
+<header class="topbar">
+  <button type="button" id="sidebar-toggle" class="icon-btn" data-action="toggle-sidebar" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="sidebar"><span class="icon-lines" aria-hidden="true"></span></button>
+  <a class="brand" href="#landing"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Secure Container <span class="brand-accent">Sandbox</span></span><span class="brand-tag">PHASE 2</span></a>
+  <nav id="top-nav" class="top-nav" aria-label="Account navigation">
+    <a href="#landing" data-top="public">Overview</a>
+    <a href="#user-login" data-top="public">User sign in</a>
+    <a href="#admin-login" data-top="public">Admin sign in</a>
+    <a href="#register" data-top="public">Request access</a>
+    <a href="#user-dashboard" data-top="user" hidden>My dashboard</a>
+    <a href="#admin-overview" data-top="admin" hidden>Admin console</a>
+  </nav>
+  <div class="topbar-tools">
+    <button type="button" id="btn-theme" class="btn btn-ghost btn-sm" data-action="toggle-theme" aria-label="Switch theme">Theme</button>
+    <div class="conn" aria-live="polite"><span id="conn-dot" class="conn-dot offline" aria-hidden="true"></span><span id="conn-text">Checking connection...</span></div>
+    <button type="button" id="btn-logout" class="btn btn-ghost btn-sm" data-action="logout" hidden>Sign out</button>
+  </div>
+</header>
+<div id="global-banner" class="global-banner" role="status" hidden><span id="banner-text"></span><button type="button" class="icon-btn icon-btn-sm" data-action="close-banner" aria-label="Dismiss">&times;</button></div>
+<div class="layout">
+  <aside id="sidebar" class="sidebar">
+    <nav id="public-nav" class="side-nav" aria-label="Public pages">
+      <p class="nav-group">PORTAL</p>
+      <a href="#landing" class="nav-item">Overview</a>
+      <a href="#user-login" class="nav-item">User sign in</a>
+      <a href="#admin-login" class="nav-item">Admin sign in</a>
+      <a href="#register" class="nav-item">Request account</a>
+      <a href="#recover" class="nav-item">Password recovery</a>
+    </nav>
+
+    <nav id="user-nav" class="side-nav" aria-label="User portal" hidden>
+      <p class="nav-group">MY WORKSPACE</p>
+      <a href="#user-dashboard" class="nav-item">My Dashboard</a>
+      <a href="#user-security" class="nav-item">My Security</a>
+      <a href="#user-containers" class="nav-item">My Containers</a>
+      <a href="#user-alerts" class="nav-item">Security Alerts</a>
+      <a href="#user-reports" class="nav-item">My Reports</a>
+      <a href="#user-requests" class="nav-item">Request Access</a>
+      <a href="#user-support" class="nav-item">Help &amp; Support</a>
+      <a href="#user-profile" class="nav-item">My Profile</a>
+    </nav>
+
+    <nav id="admin-nav" class="side-nav" aria-label="Admin portal" hidden>
+      <p class="nav-group">MANAGEMENT</p>
+      <a href="#admin-overview" class="nav-item">Overview</a>
+      <a href="#admin-protection" class="nav-item">Security Protection</a>
+      <a href="#admin-containers" class="nav-item">Containers</a>
+      <a href="#admin-alerts" class="nav-item">Threats &amp; Alerts</a>
+      <a href="#admin-validation" class="nav-item">Security Validation</a>
+      <a href="#admin-incidents" class="nav-item">Incidents &amp; Recovery</a>
+      <a href="#admin-evidence" class="nav-item">Evidence</a>
+      <a href="#admin-requests" class="nav-item">Access Requests</a>
+      <a href="#admin-users" class="nav-item">Users &amp; Roles</a>
+      <a href="#admin-reports" class="nav-item">Reports</a>
+      <a href="#admin-settings" class="nav-item">Settings</a>
+    </nav>
+    <div class="side-foot"><span class="side-foot-dot" aria-hidden="true"></span><span>Live backend data</span></div>
+  </aside>
+
+  <main id="main" class="main">
+    <section id="landing" class="view hero" aria-labelledby="landing-title">
+      <div class="hero-inner">
+        <p class="kicker">CONTAINER SECURITY &middot; VULNERABILITY SHIELD &middot; PHASE 2</p>
+        <h1 id="landing-title">Protect containers.<br><span class="grad">See real security status.</span></h1>
+        <p class="hero-copy">Secure Container Sandbox &amp; Vulnerability Shield helps administrators and users monitor container protection, runtime threats, vulnerabilities, evidence, and access requests using real backend data.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#user-login">User sign in</a>
+          <a class="btn btn-ghost" href="#admin-login">Administrator sign in</a>
+          <a class="btn btn-ghost" href="#register">Request access</a>
+        </div>
+        <div class="hero-grid">
+          <article class="feature-card"><h2>Security Protection</h2><p>See what is protected, what was verified, and what needs attention.</p></article>
+          <article class="feature-card"><h2>Role-based access</h2><p>Administrators manage security. Users see only their authorized workloads and actions.</p></article>
+          <article class="feature-card"><h2>Evidence-based</h2><p>Status, alerts, reports, and validation results come from real backend evidence.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="user-login" class="view auth-view" aria-labelledby="user-login-title">
+      <div class="auth-card"><p class="kicker">USER ACCESS</p><h1 id="user-login-title">Sign in</h1><p class="muted">Use your approved account.</p>
+        <form id="user-login-form" class="stack-form" novalidate>
+          <div class="field"><label for="user-login-email">Email or username</label><input id="user-login-email" type="text" autocomplete="username" required></div>
+          <div class="field"><label for="user-login-password">Password</label><input id="user-login-password" type="password" autocomplete="current-password" required></div>
+          <p id="user-login-error" class="form-error" role="alert" hidden></p>
+          <button type="submit" class="btn btn-primary">Sign in</button>
+        </form>
+        <p class="auth-links"><a href="#register">Request account</a><a href="#recover">Password recovery</a><a href="#admin-login">Admin sign in</a></p>
+      </div>
+    </section>
+
+    <section id="admin-login" class="view auth-view" aria-labelledby="admin-login-title">
+      <div class="auth-card"><p class="kicker">ADMINISTRATOR ACCESS</p><h1 id="admin-login-title">Administrator sign in</h1><p class="muted">MFA is required for administrator access.</p>
+        <form id="admin-login-form" class="stack-form" novalidate>
+          <div class="field"><label for="admin-login-email">Email or username</label><input id="admin-login-email" type="text" autocomplete="username" required></div>
+          <div class="field"><label for="admin-login-password">Password</label><input id="admin-login-password" type="password" autocomplete="current-password" required></div>
+          <div class="field"><label for="admin-login-code">Authentication code (if prompted)</label><input id="admin-login-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code or recovery code"></div>
+          <p id="admin-enrollment" class="form-note" hidden></p>
+          <p id="admin-login-error" class="form-error" role="alert" hidden></p>
+          <button type="submit" class="btn btn-primary">Sign in as administrator</button>
+        </form>
+        <p class="auth-links"><a href="#user-login">User sign in</a><a href="#recover">Password recovery</a></p>
+      </div>
+    </section>
+
+    <section id="register" class="view auth-view" aria-labelledby="register-title">
+      <div class="auth-card auth-card-wide"><p class="kicker">ACCOUNT REQUEST</p><h1 id="register-title">Request access</h1><p class="muted">Requests are reviewed by an administrator. No access is granted automatically.</p>
+        <form id="register-form" class="stack-form" novalidate>
+          <div class="field-row"><div class="field"><label for="register-name">Full name</label><input id="register-name" type="text" required></div><div class="field"><label for="register-email">Email</label><input id="register-email" type="email" required></div></div>
+          <div class="field"><label for="register-password">Password</label><input id="register-password" type="password" required minlength="10"></div>
+          <div class="field"><label for="register-reason">Reason / requested access</label><textarea id="register-reason" rows="3" required></textarea></div>
+          <p id="register-error" class="form-error" hidden></p><p id="register-success" class="form-success" hidden></p>
+          <button type="submit" class="btn btn-primary">Submit request</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="recover" class="view auth-view" aria-labelledby="recover-title">
+      <div class="auth-card"><p class="kicker">PASSWORD RECOVERY</p><h1 id="recover-title">Recover account</h1><p id="recover-note" class="muted">If recovery is configured, a single-use link will be sent.</p>
+        <form id="recover-form" class="stack-form" novalidate>
+          <div class="field"><label for="recover-email">Email</label><input id="recover-email" type="email" required></div>
+          <p id="recover-error" class="form-error" hidden></p><p id="recover-success" class="form-success" hidden></p>
+          <button id="btn-recover" type="submit" class="btn btn-primary">Send recovery link</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="reset-password" class="view auth-view" aria-labelledby="reset-title">
+      <div class="auth-card"><p class="kicker">RESET PASSWORD</p><h1 id="reset-title">Set a new password</h1>
+        <form id="reset-password-form" class="stack-form" novalidate>
+          <div class="field"><label for="reset-token">Recovery token</label><input id="reset-token" type="text" required></div>
+          <div class="field"><label for="reset-password">New password</label><input id="reset-password" type="password" required minlength="10"></div>
+          <p id="reset-error" class="form-error" hidden></p><p id="reset-success" class="form-success" hidden></p>
+          <button type="submit" class="btn btn-primary">Reset password</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ADMIN: OVERVIEW -->
+    <section id="admin-overview" class="view" aria-labelledby="admin-overview-title">
+      <div class="page-head"><div><p class="kicker">ADMINISTRATOR</p><h1 id="admin-overview-title">Overview</h1><p class="muted">Current security posture from live backend evidence.</p></div><div class="page-actions"><button class="btn btn-outline btn-sm" data-action="refresh-all" data-scope="admin">Refresh</button></div></div>
+      <div class="stats-grid" id="admin-stats">
+        <article class="stat-card"><span class="stat-label">Protection status</span><span class="stat-value" id="stat-protection">Unknown</span><span class="stat-note" id="stat-protection-note">Waiting for data</span></article>
+        <article class="stat-card"><span class="stat-label">Active alerts</span><span class="stat-value" id="stat-alerts">--</span><span class="stat-note" id="stat-alerts-note">Current alerts</span></article>
+        <article class="stat-card"><span class="stat-label">Pending requests</span><span class="stat-value" id="stat-requests">--</span><span class="stat-note">Access requests</span></article>
+        <article class="stat-card"><span class="stat-label">Unavailable services</span><span class="stat-value" id="stat-unavailable">--</span><span class="stat-note">Needs attention</span></article>
+      </div>
+      <div class="panel-grid two">
+        <article class="panel"><div class="panel-head"><h2>What needs attention</h2><span class="state-badge" id="state-admin-attention" data-state="idle">Idle</span></div><div id="admin-attention" class="panel-body muted">No data loaded yet.</div></article>
+        <article class="panel"><div class="panel-head"><h2>Live service status</h2><span class="state-badge" id="state-admin-services" data-state="idle">Idle</span></div><div id="admin-services" class="panel-body muted">No data loaded yet.</div></article>
+      </div>
+    </section>
+
+    <!-- ADMIN: SECURITY PROTECTION CENTER -->
+    <section id="admin-protection" class="view" aria-labelledby="admin-protection-title">
+      <div class="page-head"><div><p class="kicker">SECURITY PROTECTION CENTER</p><h1 id="admin-protection-title">Security Protection</h1><p class="muted">Real protection controls, verification status, and evidence. No fabricated results.</p></div></div>
+      <div class="panel-grid two" id="protection-cards">
+        <!-- cards injected by JS -->
+      </div>
+      <article class="panel"><div class="panel-head"><h2>Security architecture &amp; workflow</h2></div>
+        <div class="panel-body">
+          <div class="flow-grid">
+            <div class="flow-step"><strong>1. Image scan</strong><span>Vulnerability Shield checks image/packages before trust.</span></div>
+            <div class="flow-step"><strong>2. Secure deploy</strong><span>Container runs non-root, read-only, limited caps/resources.</span></div>
+            <div class="flow-step"><strong>3. Runtime monitor</strong><span>Tracee detects suspicious activity in the sandbox.</span></div>
+            <div class="flow-step"><strong>4. Analyze &amp; respond</strong><span>Alerts are classified; response remains controlled.</span></div>
+            <div class="flow-step"><strong>5. Recover</strong><span>Safe recovery/validation steps are recorded before action.</span></div>
+            <div class="flow-step"><strong>6. Evidence</strong><span>Alerts/incidents/audit evidence stored for review.</span></div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- ADMIN: CONTAINERS -->
+    <section id="admin-containers" class="view" aria-labelledby="admin-containers-title">
+      <div class="page-head"><div><p class="kicker">ADMINISTRATOR</p><h1 id="admin-containers-title">Containers</h1><p class="muted">Actual Docker sandbox/runtime status.</p></div><div class="page-actions"><button class="btn btn-outline btn-sm" data-action="refresh-section" data-section="containers">Refresh</button></div></div>
+      <article class="panel"><div class="panel-head"><h2>Sandbox container status</h2><span class="state-badge" id="state-containers" data-state="idle">Idle</span></div><div id="containers-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- ADMIN: ALERTS -->
+    <section id="admin-alerts" class="view" aria-labelledby="admin-alerts-title">
+      <div class="page-head"><div><p class="kicker">ADMINISTRATOR</p><h1 id="admin-alerts-title">Threats &amp; Alerts</h1><p class="muted">Current and historical runtime alerts from real evidence.</p></div><div class="page-actions"><input id="alerts-filter" class="search-input" placeholder="Filter alerts..." aria-label="Filter alerts"></div></div>
+      <article class="panel"><div class="panel-head"><h2>Runtime alerts</h2><span class="state-badge" id="state-alerts" data-state="idle">Idle</span></div><div id="alerts-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- ADMIN: VALIDATION -->
+    <section id="admin-validation" class="view" aria-labelledby="admin-validation-title">
+      <div class="page-head"><div><p class="kicker">SECURITY VALIDATION CENTER</p><h1 id="admin-validation-title">Security Validation</h1><p class="muted">Verified results and safe, allowlisted checks. No arbitrary command execution.</p></div></div>
+      <div class="panel-grid two">
+        <article class="panel"><div class="panel-head"><h2>Verified security checks</h2><span class="state-badge" id="state-validation" data-state="idle">Idle</span></div><div id="validation-body" class="panel-body muted">No data loaded yet.</div></article>
+        <article class="panel"><div class="panel-head"><h2>Safe validation actions</h2></div>
+          <div class="panel-body">
+            <p class="muted">Administrator-only. Read-only API checks only (not exploit simulation / not destructive). Results show current backend evidence; they are not presented as full security test execution.</p>
+            <div class="actions-row">
+              <button class="btn btn-outline btn-sm" data-action="run-safe-check" data-check="runtime_status">Check runtime status</button>
+              <button class="btn btn-outline btn-sm" data-action="run-safe-check" data-check="alert_summary">Refresh alert summary</button>
+              <button class="btn btn-outline btn-sm" data-action="run-safe-check" data-check="integrity">Check evidence integrity</button>
+            </div>
+            <div id="validation-action-result" class="muted" style="margin-top:10px">No check run yet.</div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ADMIN: INCIDENTS -->
+    <section id="admin-incidents" class="view" aria-labelledby="admin-incidents-title">
+      <div class="page-head"><div><p class="kicker">ADMINISTRATOR</p><h1 id="admin-incidents-title">Incidents &amp; Recovery</h1><p class="muted">Detected incidents, response actions, and recovery status.</p></div></div>
+      <article class="panel"><div class="panel-head"><h2>Incidents</h2><span class="state-badge" id="state-incidents" data-state="idle">Idle</span></div><div id="incidents-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- ADMIN: EVIDENCE -->
+    <section id="admin-evidence" class="view" aria-labelledby="admin-evidence-title">
+      <div class="page-head"><div><p class="kicker">ADMINISTRATOR</p><h1 id="admin-evidence-title">Evidence</h1><p class="muted">Audit and security evidence from backend records.</p></div></div>
+      <article class="panel"><div class="panel-head"><h2>Recent audit/evidence</h2><span class="state-badge" id="state-evidence" data-state="idle">Idle</span></div><div id="evidence-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- ADMIN: ACCESS REQUESTS -->
+    <section id="admin-requests" class="view" aria-labelledby="admin-requests-title">
+      <div class="page-head"><div><p class="kicker">ADMINISTRATOR</p><h1 id="admin-requests-title">Access Requests</h1><p class="muted">Review requests. Approve least privilege only. Expired/revoked grants are removed during authorization checks.</p></div><div class="page-actions"><select id="admin-request-filter" class="search-input"><option value="">All statuses</option><option>pending</option><option>approved</option><option>partially_approved</option><option>rejected</option><option>revoked</option><option>expired</option><option>cancelled</option></select></div></div>
+      <article class="panel"><div class="panel-head"><h2>Request queue</h2><span class="state-badge" id="state-admin-requests" data-state="idle">Idle</span></div><div id="admin-requests-body" class="panel-body muted">No data loaded yet.</div></article>
+      <article class="panel" style="margin-top:16px"><div class="panel-head"><h2>Support tickets</h2><span class="state-badge" id="state-admin-tickets" data-state="idle">Idle</span></div><div id="admin-tickets-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- ADMIN: USERS -->
+    <section id="admin-users" class="view" aria-labelledby="admin-users-title">
+      <div class="page-head"><div><p class="kicker">ADMINISTRATOR</p><h1 id="admin-users-title">Users &amp; Roles</h1><p class="muted">Manage account approval and roles. Admin MFA is enforced.</p></div></div>
+      <article class="panel"><div class="panel-head"><h2>Users</h2><span class="state-badge" id="state-admin-users" data-state="idle">Idle</span></div><div id="admin-users-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- ADMIN: REPORTS -->
+    <section id="admin-reports" class="view" aria-labelledby="admin-reports-title">
+      <div class="page-head"><div><p class="kicker">ADMINISTRATOR</p><h1 id="admin-reports-title">Reports</h1><p class="muted">Security reports from available backend evidence.</p></div></div>
+      <article class="panel"><div class="panel-head"><h2>Reports &amp; summaries</h2><span class="state-badge" id="state-admin-reports" data-state="idle">Idle</span></div><div id="admin-reports-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- ADMIN: SETTINGS -->
+    <section id="admin-settings" class="view" aria-labelledby="admin-settings-title">
+      <div class="page-head"><div><p class="kicker">ADMINISTRATOR</p><h1 id="admin-settings-title">Settings</h1><p class="muted">Service configuration and integration status (read-only where appropriate).</p></div></div>
+      <article class="panel"><div class="panel-head"><h2>Integration status</h2><span class="state-badge" id="state-admin-settings" data-state="idle">Idle</span></div><div id="admin-settings-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- USER: DASHBOARD -->
+    <section id="user-dashboard" class="view" aria-labelledby="user-dashboard-title">
+      <div class="page-head"><div><p class="kicker">USER PORTAL</p><h1 id="user-dashboard-title">My Dashboard</h1><p class="muted">Your authorized security status and recent activity.</p></div><div class="page-actions"><button class="btn btn-outline btn-sm" data-action="refresh-all" data-scope="user">Refresh</button></div></div>
+      <div class="stats-grid">
+        <article class="stat-card"><span class="stat-label">My protection</span><span class="stat-value" id="user-stat-protection">Unknown</span><span class="stat-note" id="user-stat-protection-note">Waiting for data</span></article>
+        <article class="stat-card"><span class="stat-label">My alerts</span><span class="stat-value" id="user-stat-alerts">--</span><span class="stat-note">Authorized alerts</span></article>
+        <article class="stat-card"><span class="stat-label">My requests</span><span class="stat-value" id="user-stat-requests">--</span><span class="stat-note">Access/support</span></article>
+        <article class="stat-card"><span class="stat-label">My role</span><span class="stat-value" id="user-stat-role">--</span><span class="stat-note" id="user-stat-identity">Not signed in</span></article>
+      </div>
+      <div class="panel-grid two">
+        <article class="panel"><div class="panel-head"><h2>What I should know</h2><span class="state-badge" id="state-user-attention" data-state="idle">Idle</span></div><div id="user-attention" class="panel-body muted">No data loaded yet.</div></article>
+        <article class="panel"><div class="panel-head"><h2>Recent authorized alerts</h2><span class="state-badge" id="state-user-recent" data-state="idle">Idle</span></div><div id="user-recent" class="panel-body muted">No data loaded yet.</div></article>
+      </div>
+    </section>
+
+    <!-- USER: SECURITY -->
+    <section id="user-security" class="view" aria-labelledby="user-security-title">
+      <div class="page-head"><div><p class="kicker">USER PORTAL</p><h1 id="user-security-title">My Security</h1><p class="muted">Protection status for your authorized workloads.</p></div></div>
+      <div class="panel-grid two" id="user-protection-cards"></div>
+    </section>
+
+    <!-- USER: CONTAINERS -->
+    <section id="user-containers" class="view" aria-labelledby="user-containers-title">
+      <div class="page-head"><div><p class="kicker">USER PORTAL</p><h1 id="user-containers-title">My Containers</h1><p class="muted">Authorized container status only.</p></div></div>
+      <article class="panel"><div class="panel-head"><h2>Assigned containers</h2><span class="state-badge" id="state-user-containers" data-state="idle">Idle</span></div><div id="user-containers-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- USER: ALERTS -->
+    <section id="user-alerts" class="view" aria-labelledby="user-alerts-title">
+      <div class="page-head"><div><p class="kicker">USER PORTAL</p><h1 id="user-alerts-title">Security Alerts</h1><p class="muted">Authorized alerts and security events.</p></div></div>
+      <article class="panel"><div class="panel-head"><h2>My alerts</h2><span class="state-badge" id="state-user-alerts" data-state="idle">Idle</span></div><div id="user-alerts-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- USER: REPORTS -->
+    <section id="user-reports" class="view" aria-labelledby="user-reports-title">
+      <div class="page-head"><div><p class="kicker">USER PORTAL</p><h1 id="user-reports-title">My Reports</h1><p class="muted">Reports and summaries available to your account.</p></div></div>
+      <article class="panel"><div class="panel-head"><h2>Available reports</h2><span class="state-badge" id="state-user-reports" data-state="idle">Idle</span></div><div id="user-reports-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+    <!-- USER: REQUEST ACCESS -->
+    <section id="user-requests" class="view" aria-labelledby="user-requests-title">
+      <div class="page-head"><div><p class="kicker">USER PORTAL</p><h1 id="user-requests-title">Request Access</h1><p class="muted">Request additional workload access or permissions. Admin review required.</p></div></div>
+      <div class="panel-grid two">
+        <article class="panel"><div class="panel-head"><h2>New access request</h2></div>
+          <div class="panel-body">
+            <form id="access-request-form" class="stack-form" novalidate>
+              <div class="field"><label for="req-resource">Resource / workload</label><input id="req-resource" type="text" required placeholder="e.g. sandbox-a"></div>
+              <div class="field"><label for="req-permission">Permission</label><input id="req-permission" type="text" required placeholder="e.g. view_logs"></div>
+              <div class="field"><label for="req-duration">Duration (hours, optional)</label><input id="req-duration" type="number" min="1" max="720" placeholder="24"></div>
+              <div class="field"><label for="req-reason">Reason</label><textarea id="req-reason" rows="3" required></textarea></div>
+              <p id="req-error" class="form-error" hidden></p><p id="req-success" class="form-success" hidden></p>
+              <button type="submit" class="btn btn-primary">Submit request</button>
+            </form>
+          </div>
+        </article>
+        <article class="panel"><div class="panel-head"><h2>My request history</h2><span class="state-badge" id="state-user-requests" data-state="idle">Idle</span></div><div id="user-requests-body" class="panel-body muted">No data loaded yet.</div></article>
+      </div>
+    </section>
+
+    <!-- USER: SUPPORT -->
+    <section id="user-support" class="view" aria-labelledby="user-support-title">
+      <div class="page-head"><div><p class="kicker">USER PORTAL</p><h1 id="user-support-title">Help &amp; Support</h1><p class="muted">Submit a support request and track replies.</p></div></div>
+      <div class="panel-grid two">
+        <article class="panel"><div class="panel-head"><h2>New support ticket</h2></div>
+          <div class="panel-body">
+            <form id="support-form" class="stack-form" novalidate>
+              <div class="field"><label for="support-subject">Subject</label><input id="support-subject" type="text" required></div>
+              <div class="field"><label for="support-message">Message</label><textarea id="support-message" rows="4" required></textarea></div>
+              <p id="support-error" class="form-error" hidden></p><p id="support-success" class="form-success" hidden></p>
+              <button type="submit" class="btn btn-primary">Send ticket</button>
+            </form>
+          </div>
+        </article>
+        <article class="panel"><div class="panel-head"><h2>My tickets</h2><span class="state-badge" id="state-user-tickets" data-state="idle">Idle</span></div><div id="user-tickets-body" class="panel-body muted">No data loaded yet.</div></article>
+      </div>
+    </section>
+
+    <!-- USER: PROFILE -->
+    <section id="user-profile" class="view" aria-labelledby="user-profile-title">
+      <div class="page-head"><div><p class="kicker">USER PORTAL</p><h1 id="user-profile-title">My Profile</h1><p class="muted">Your account and session information.</p></div></div>
+      <article class="panel"><div class="panel-head"><h2>Profile</h2></div><div id="profile-body" class="panel-body muted">No data loaded yet.</div></article>
+    </section>
+
+  </main>
+</div>
+<script src="/phase2/script.js?v=4"></script>
+</body>
+</html>

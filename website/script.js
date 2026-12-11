@@ -10,21 +10,27 @@
  */
 
 var API_BASE = (function () {
-    /* Same-origin API access is preferred: when the dashboard is served by
-       the backend itself (either /dashboard or /website/ on the Flask port),
-       relative /api/* paths need no CORS. Any other host (e.g. a static
-       preview such as VS Code Live Server at http://127.0.0.1:5500/website/)
-       addresses the local backend origin explicitly. The backend's
-       SCS_CORS_ORIGINS allow-list plus its loopback development rule decide
-       which preview origins may call the API; no wildcard is ever used. */
+    /*
+     * Same-origin is the default for security.
+     * - Local backend-served pages (127.0.0.1:5001/5500): use same origin.
+     * - Local static preview (localhost other port): use local management backend.
+     * - Public hosts (Cloudflare Pages): use same origin ONLY (no localhost fallback).
+     *   Pair with Cloudflare Tunnel/reverse-proxy route mapping for /api/* when approved.
+     * - Optional explicit override: window.SCS_API_BASE (non-secret, operator-controlled).
+     */
     try {
         var loc = window.location;
-        if (loc && (loc.protocol === "http:" || loc.protocol === "https:") &&
-            (loc.hostname === "127.0.0.1" || loc.hostname === "localhost")) {
-            return ""; /* backend-served page: same origin as /api/* */
+        if (!loc || (loc.protocol !== "http:" && loc.protocol !== "https:")) return "";
+        var override = String(window.SCS_API_BASE || "").trim();
+        if (override) return override.replace(/\/+$/, "");
+        var host = loc.hostname;
+        var isLocal = host === "127.0.0.1" || host === "localhost" || host === "::1";
+        if (isLocal) {
+            if (loc.port === "5001" || loc.port === "5500" || loc.port === "") return "";
+            return "http://127.0.0.1:5001";
         }
-    } catch (e) { /* non-browser context: keep the explicit default */ }
-    return "http://127.0.0.1:5500";
+        return ""; /* public origin: same-origin only */
+    } catch (e) { return ""; }
 })();
 
 /* Shared data store — populated by async fetch calls. */
