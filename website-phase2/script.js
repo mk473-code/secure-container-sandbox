@@ -555,7 +555,7 @@
     $("admin-request-filter")?.addEventListener("change", ()=>loadAdminRequests());
     $("alerts-filter")?.addEventListener("input", ()=>loadAlerts("alerts-body","state-alerts"));
     window.addEventListener("hashchange", renderRoute);
-    window.addEventListener("online", ()=>setConn(true,"Connected"));
+    window.addEventListener("online", ()=>{ if (state.user) loadMe(); else setConn(navigator.onLine, navigator.onLine ? "Checking connection..." : "Offline"); });
     window.addEventListener("offline", ()=>setConn(false,"Offline"));
   }
 
