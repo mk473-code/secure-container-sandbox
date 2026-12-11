@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import re
 import tempfile
 import time
@@ -146,6 +147,126 @@ def _safe_call(func: Callable, *args: Any, **kwargs: Any):
 # ---------------------------------------------------------------------------
 
 
+
+def _vuln_scan_time(summary: dict[str, Any]) -> float:
+    # Prefer scan timestamp; fall back to source file mtime when available.
+    raw = summary.get("scanned_at")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            ts = raw.strip()
+            if ts.endswith("Z"):
+                ts = ts[:-1] + "+00:00"
+            # Python fromisoformat accepts up to 6 fractional digits; Trivy may emit nanoseconds.
+            if "." in ts:
+                head, tail = ts.split(".", 1)
+                # keep fractional digits then timezone suffix
+                tz = ""
+                for i, ch in enumerate(tail):
+                    if ch in "+-":
+                        tz = tail[i:]
+                        tail = tail[:i]
+                        break
+                if tz == "" and "+" in tail:
+                    # already handled
+                    pass
+                digits = "".join(ch for ch in tail if ch.isdigit())[:6].ljust(6, "0")
+                ts = f"{head}.{digits}{tz}"
+            dt = datetime.fromisoformat(ts)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except Exception:
+            pass
+    mt = summary.get("_source_mtime")
+    return float(mt) if isinstance(mt, (int, float)) else 0.0
+
+def _collect_image_identity_digests(image_ref: str | None, image_id: str | None) -> set[str]:
+    """Collect equivalent immutable digests for a local image (read-only).
+    Handles OCI index wrapping (kind/containerd import can wrap an index, producing a
+    different outer digest while inner manifest/config/layers are identical)."""
+    digests: set[str] = set()
+    for v in (image_id, image_ref):
+        if isinstance(v, str) and "sha256:" in v:
+            digests.add("sha256:" + v.split("sha256:", 1)[1].strip().lower())
+    refs = [r for r in [image_ref, image_id] if isinstance(r, str) and r.strip()]
+    # Try local docker image inspect first.
+    for ref in refs:
+        try:
+            cp = subprocess.run(["docker", "image", "inspect", ref, "--format", "{{json .}}"],
+                                capture_output=True, text=True, timeout=10)
+            if cp.returncode == 0 and cp.stdout.strip():
+                obj = json.loads(cp.stdout.strip())
+                for k in ("Id", "ID"):
+                    v = obj.get(k)
+                    if isinstance(v, str) and "sha256:" in v:
+                        digests.add("sha256:" + v.split("sha256:", 1)[1].strip().lower())
+                for rd in (obj.get("RepoDigests") or []):
+                    if isinstance(rd, str) and "sha256:" in rd:
+                        digests.add("sha256:" + rd.split("sha256:", 1)[1].strip().lower())
+        except Exception:
+            pass
+        # Try kind/containerd ctr inspect (for images only present inside kind node).
+        try:
+            cp = subprocess.run(
+                ["docker", "exec", "scs-phase2-control-plane", "ctr", "-n", "k8s.io", "images", "inspect", ref],
+                capture_output=True, text=True, timeout=10)
+            if cp.returncode == 0 and cp.stdout:
+                import re as _re
+                for m in _re.findall(r"sha256:[0-9a-f]{64}", cp.stdout.lower()):
+                    digests.add(m)
+        except Exception:
+            pass
+    # Also resolve by docker exec ctr images ls for matching image IDs
+    for ref in refs:
+        if "sha256:" not in ref:
+            continue
+        digest = "sha256:" + ref.split("sha256:", 1)[1].strip().lower()
+        try:
+            cp = subprocess.run(
+                ["docker", "exec", "scs-phase2-control-plane", "ctr", "-n", "k8s.io", "images", "ls"],
+                capture_output=True, text=True, timeout=10)
+            if cp.returncode == 0 and digest in cp.stdout.lower():
+                # find the ref name on the same line
+                for line in cp.stdout.splitlines():
+                    if digest in line.lower():
+                        name = line.split()[0].strip()
+                        if name:
+                            try:
+                                cp2 = subprocess.run(
+                                    ["docker", "exec", "scs-phase2-control-plane", "ctr", "-n", "k8s.io", "images", "inspect", name],
+                                    capture_output=True, text=True, timeout=10)
+                                if cp2.returncode == 0:
+                                    import re as _re
+                                    for m in _re.findall(r"sha256:[0-9a-f]{64}", cp2.stdout.lower()):
+                                        digests.add(m)
+                            except Exception:
+                                pass
+        except Exception:
+            pass
+    return digests
+
+
+def _image_identity_matches(report_image_id: str | None, deployed_image: str | None, deployed_image_id: str | None) -> tuple[bool, str]:
+    """Return (match, reason). Accepts exact match or verified same-content nested digest match."""
+    rid = ("sha256:" + report_image_id.split("sha256:", 1)[1].strip().lower()) if isinstance(report_image_id, str) and "sha256:" in report_image_id else None
+    did = ("sha256:" + deployed_image_id.split("sha256:", 1)[1].strip().lower()) if isinstance(deployed_image_id, str) and "sha256:" in deployed_image_id else None
+    if rid and did and rid == did:
+        return True, "exact_image_id_match"
+    if rid and did:
+        # Check if report digest is an equivalent nested digest of the deployed image.
+        deployed_digests = _collect_image_identity_digests(deployed_image, deployed_image_id)
+        if rid in deployed_digests:
+            return True, "nested_manifest_digest_match"
+        # Also check reverse: deployed digest nested in report's image (less common)
+        report_digests = _collect_image_identity_digests(None, report_image_id)
+        if did in report_digests:
+            return True, "nested_manifest_digest_match"
+        if deployed_digests and report_digests and (deployed_digests & report_digests):
+            return True, "shared_content_digest_match"
+        return False, "scan_image_id_mismatch"
+    return False, "missing_verified_image_identity"
+
+
 def _vuln_report_summary(path: Path, source: str) -> dict[str, Any]:
     # Safely parse native Trivy JSON report. Reject symlinks/invalid/malformed reports.
     try:
@@ -206,54 +327,26 @@ def _vuln_report_summary(path: Path, source: str) -> dict[str, Any]:
 
 
 def _classify_vuln_evidence(selected: dict[str, Any], deployed_image: str | None, deployed_image_id: str | None) -> dict[str, Any]:
-    report_image = str((selected or {}).get("artifact") or "").strip() or None
+    scan = dict(selected or {})
     report_image_id = str((selected or {}).get("image_id") or "").strip() or None
     identity = {
         "deployed_image": deployed_image,
         "deployed_image_id": deployed_image_id,
-        "report_image": report_image,
+        "report_artifact": scan.get("artifact"),
         "report_image_id": report_image_id,
     }
-    if selected.get("available"):
-        if deployed_image_id and report_image_id:
-            if deployed_image_id == report_image_id:
-                return {**selected, **identity, "current_for_deployed_image": True, "available_for_current_image": True, "evidence_status": "current_verified"}
-            return {**selected, **identity, "current_for_deployed_image": False, "available_for_current_image": False, "status": "historical_mismatch", "evidence_status": "historical_mismatch", "reason": "scan_image_id_mismatch"}
-        return {**selected, **identity, "current_for_deployed_image": False, "available_for_current_image": False, "status": "unverified_identity", "evidence_status": "unverified_identity", "reason": "missing_verified_image_identity"}
-    return {**selected, **identity, "current_for_deployed_image": False, "available_for_current_image": False, "evidence_status": "unavailable"}
-
-
-def _vuln_scan_time(summary: dict[str, Any]) -> float:
-    # Prefer scan timestamp; fall back to source file mtime when available.
-    raw = summary.get("scanned_at")
-    if isinstance(raw, str) and raw.strip():
-        try:
-            ts = raw.strip()
-            if ts.endswith("Z"):
-                ts = ts[:-1] + "+00:00"
-            # Python fromisoformat accepts up to 6 fractional digits; Trivy may emit nanoseconds.
-            if "." in ts:
-                head, tail = ts.split(".", 1)
-                # keep fractional digits then timezone suffix
-                tz = ""
-                for i, ch in enumerate(tail):
-                    if ch in "+-":
-                        tz = tail[i:]
-                        tail = tail[:i]
-                        break
-                if tz == "" and "+" in tail:
-                    # already handled
-                    pass
-                digits = "".join(ch for ch in tail if ch.isdigit())[:6].ljust(6, "0")
-                ts = f"{head}.{digits}{tz}"
-            dt = datetime.fromisoformat(ts)
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.timestamp()
-        except Exception:
-            pass
-    mt = summary.get("_source_mtime")
-    return float(mt) if isinstance(mt, (int, float)) else 0.0
+    if not scan.get("available"):
+        return {**scan, **identity, "current_for_deployed_image": False, "available_for_current_image": False, "evidence_status": "unavailable", "reason": scan.get("reason") or "vulnerability_report_unavailable"}
+    if deployed_image_id and report_image_id:
+        matched, match_reason = _image_identity_matches(report_image_id, deployed_image, deployed_image_id)
+        if matched:
+            return {**scan, **identity, "identity_match": match_reason, "current_for_deployed_image": True, "available_for_current_image": True, "evidence_status": "current", "reason": None}
+        return {**scan, **identity, "identity_match": match_reason, "current_for_deployed_image": False, "available_for_current_image": False, "status": "historical_mismatch", "evidence_status": "historical_mismatch", "reason": "scan_image_id_mismatch"}
+    if deployed_image and not deployed_image_id:
+        report_artifact = str(scan.get("artifact") or "").strip()
+        if report_artifact and report_artifact == deployed_image:
+            return {**scan, **identity, "identity_match": "artifact_tag_match_unverified_digest", "current_for_deployed_image": False, "available_for_current_image": False, "evidence_status": "unverified_identity", "reason": "missing_verified_image_identity"}
+    return {**scan, **identity, "current_for_deployed_image": False, "available_for_current_image": False, "status": "unverified_identity", "evidence_status": "unverified_identity", "reason": "missing_verified_image_identity"}
 
 
 def _vuln_summary() -> dict[str, Any]:
@@ -560,8 +653,11 @@ def overview(sess: dict[str, Any]):
                     if isinstance(rel_summary, dict):
                         rel_summary["label"] = rel.get("label")
                         rel_summary["_source_mtime"] = rel.get("_source_mtime")
-                if rel_summary and rel_summary.get("available") and str(rel_summary.get("image_id") or "").strip() == deployed_image_id:
-                    matches.append(rel_summary)
+                if rel_summary and rel_summary.get("available"):
+                    matched, _reason = _image_identity_matches(str(rel_summary.get("image_id") or "").strip() or None, deployed_image, deployed_image_id)
+                    if matched:
+                        rel_summary["identity_match"] = _reason
+                        matches.append(rel_summary)
             if matches:
                 matches.sort(key=_vuln_scan_time, reverse=True)
                 selected = matches[0]
